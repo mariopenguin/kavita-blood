@@ -32,11 +32,7 @@ catalog = (
     + "priv fn catalog_lookup(locale: str, key: str) -> Option<str> {\n"
     + "    match locale {\n"
     + "".join(arms)
-    + "        _ => .None,\n    }\n}\n\n"
-    + "priv fn catalog_has(locale: str) -> bool {\n"
-    + "    match locale {\n"
-    + "        " + " | ".join(f'"{locale}"' for locale in locales) + " => true,\n"
-    + "        _ => false,\n    }\n}\n"
+    + "        _ => .None,\n    }\n}\n"
 )
 (target / "catalog.blood").write_text(catalog, encoding="utf-8")
 print(f"{len(locales)} message files written to {target}")

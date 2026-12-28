@@ -41,10 +41,60 @@ test "doubled braces are one brace only when there are arguments" {
     assert translate_with("denied", "en", []) == "Not allowed"
 }
 
-test "every message file is reachable" {
-    let locales = ["ar", "as", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "ga", "he", "hi", "hr", "hu", "id", "it", "ja", "ko", "lt", "lv", "ms", "nb_NO", "nl", "pl", "pt-PT", "pt", "pt_BR", "ru", "sk", "sl", "sv", "ta", "te", "th", "tr", "uk", "vi", "zh_Hans", "zh_Hant"]
-    assert locales.len() == 43
-    for locale in locales {
-        assert catalog_has(locale)
+test "every message file is reachable through the lookup" {
+    // One message per file, different from English and from every other file, so that a
+    // missing or crossed arm cannot pass through the fallback.
+    let samples = [
+        ("ar", "confirm-email", r#"عليك تأكيد بريدك الإلكتروني اولا"#),
+        ("as", "email.auth-key-expiring-fragment.name-header", r#"নাম"#),
+        ("ca", "nothing-to-do", r#"Res a fer"#),
+        ("cs", "email.auth-key-expiring-fragment.name-header", r#"Název"#),
+        ("da", "reading-list-updated", r#"Opdateret"#),
+        ("de", "search", r#"Suche"#),
+        ("el", "invalid-token", r#"Άκυρο token"#),
+        ("en", "email.auth-key-expiring-fragment.name-header", r#"Name"#),
+        ("es", "search", r#"Buscar"#),
+        ("et", "email.auth-key-expiring-fragment.name-header", r#"Nimi"#),
+        ("fa", "confirm-email", r#"اول ایمیل خود را تایید کنید"#),
+        ("fi", "search", r#"Haku"#),
+        ("fr", "email.auth-key-expiring-fragment.name-header", r#"Nom"#),
+        ("ga", "email.auth-key-expiring-fragment.name-header", r#"Ainm"#),
+        ("he", "denied", r#"לא מאושר"#),
+        ("hi", "search", r#"खोज"#),
+        ("hu", "backup", r#"Mentés"#),
+        ("id", "backup", r#"Cadangan"#),
+        ("it", "cleanup", r#"Pulizia"#),
+        ("ja", "search", r#"検索"#),
+        ("ko", "search", r#"검색"#),
+        ("lv", "collection-deleted", r#"Kolekcija izdzēsta"#),
+        ("ms", "invalid-token", r#"Token tidak sah"#),
+        ("nb_NO", "denied", r#"Ikke tillat"#),
+        ("nl", "email.auth-key-expiring-fragment.name-header", r#"Naam"#),
+        ("pl", "email.auth-key-expiring-fragment.name-header", r#"Nazwa"#),
+        ("pt", "cleanup", r#"Limpar"#),
+        ("pt-PT", "reading-list-updated", r#"Atualizada"#),
+        ("pt_BR", "search", r#"Pesquisar"#),
+        ("ru", "email.auth-key-expiring-fragment.name-header", r#"Имя"#),
+        ("sk", "email.auth-key-expiring-fragment.name-header", r#"Meno"#),
+        ("sv", "search", r#"Sök"#),
+        ("ta", "search", r#"தேடல்"#),
+        ("te", "denied", r#"అనుమతి లేదు"#),
+        ("th", "search", r#"ค้นหา"#),
+        ("tr", "reading-list-updated", r#"Güncellendi"#),
+        ("uk", "search", r#"Пошук"#),
+        ("vi", "email.auth-key-expiring-fragment.name-header", r#"Tên"#),
+        ("zh_Hans", "want-to-read", r#"想读"#),
+        ("zh_Hant", "search", r#"搜尋"#),
+    ]
+    assert samples.len() == 40
+    for sample in samples {
+        assert translate(sample.1, sample.0) == sample.2
+    }
+}
+
+test "the files the original ships with no message answer in English" {
+    for locale in ["hr", "lt", "sl"] {
+        assert catalog_lookup(locale, "denied") is .None
+        assert translate("denied", locale) == "Not allowed"
     }
 }

@@ -50,10 +50,3 @@ priv fn catalog_lookup(locale: str, key: str) -> Option<str> {
         _ => .None,
     }
 }
-
-priv fn catalog_has(locale: str) -> bool {
-    match locale {
-        "ar" | "as" | "ca" | "cs" | "da" | "de" | "el" | "en" | "es" | "et" | "fa" | "fi" | "fr" | "ga" | "he" | "hi" | "hr" | "hu" | "id" | "it" | "ja" | "ko" | "lt" | "lv" | "ms" | "nb_NO" | "nl" | "pl" | "pt" | "pt-PT" | "pt_BR" | "ru" | "sk" | "sl" | "sv" | "ta" | "te" | "th" | "tr" | "uk" | "vi" | "zh_Hans" | "zh_Hant" => true,
-        _ => false,
-    }
-}
