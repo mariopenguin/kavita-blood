@@ -1,0 +1,135 @@
+/// Review fixes to sign-in. Expected answers are those of the original v0.9.2, run on a database
+/// whose setting was changed by hand.
+namespace kavita.api
+
+priv const PASSWORD_OFF: str = "401 text/plain; charset=utf-8 Password authentication has been disabled, login via OpenID Connect"
+
+priv fn set_oidc(value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE ServerSetting SET Value = $value WHERE Key = 40".exec()?
+}
+
+priv fn key_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT \"Key\" FROM AppUserAuthKey WHERE AppUserId = $user ORDER BY Id LIMIT 1".scalar<str>()?
+}
+
+priv fn by_key(key: str) -> str {
+    "{\"username\":\"\",\"password\":\"\",\"apiKey\":\"$key\"}"
+}
+
+test "password sign-in is refused while OpenID Connect replaces it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Recorded, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let _ = sql"CREATE TABLE Checks (Hash TEXT)".exec()?
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let key = key_of(kim)?
+
+            // What "enabled" means is that there is an authority; the stored flag is not read.
+            let off: Vec<str> = [
+                r#"{"Authority":"a","DisablePasswordAuthentication":true}"#,
+                r#"{"Authority":" ","Enabled":false,"DisablePasswordAuthentication":true,"Zzz":[1,{}]}"#,
+            ]
+            for value in off {
+                set_oidc(value)?
+                assert login_as("Kim", "Passw0rd!")? == PASSWORD_OFF
+                assert login_as("Kim", "wrong!")? == PASSWORD_OFF
+                assert checked()?.is_empty() && failures_of(kim)? == 0
+                assert login_as("nobody", "Passw0rd!")? == NOT_CORRECT
+                assert login_body(by_key(key)).status == 200
+                let _ = checked()?
+            }
+
+            // A locked account is told the same, and its stamp stays.
+            set_lockout_end(kim, "2999-01-01 00:00:00+00:00")?
+            let stamp = stamp_of(kim)?
+            assert login_as("Kim", "Passw0rd!")? == PASSWORD_OFF
+            assert stamp_of(kim)? == stamp
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnd = NULL".exec()?
+
+            // The role is judged first.
+            let _ = sql"DELETE FROM AspNetUserRoles WHERE UserId = $kim".exec()?
+            assert login_as("Kim", "Passw0rd!")? == "401 text/plain; charset=utf-8 Your account is disabled. Contact the server admin."
+            let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) SELECT $kim, Id FROM AspNetRoles WHERE Name = 'Login'".exec()?
+
+            let on: Vec<str> = [
+                r#"{"Authority":"","Enabled":true,"DisablePasswordAuthentication":true}"#,
+                r#"{"Authority":null,"DisablePasswordAuthentication":true}"#,
+                r#"{"Authority":"a","Enabled":true,"DisablePasswordAuthentication":false}"#,
+                r#"{"authority":"a","disablePasswordAuthentication":true}"#,
+                "{}",
+                " null ",
+            ]
+            for value in on {
+                set_oidc(value)?
+                assert login_body(named("Kim", "Passw0rd!")).status == 200
+            }
+            let _ = sql"DELETE FROM ServerSetting WHERE Key = 40".exec()?
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert login_body(by_key(key)).status == 200
+        }
+    }
+}
+
+test "a setting that cannot be read stops every sign-in that reaches it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let key = key_of(kim)?
+            let broken: Vec<str> = [
+                "",
+                "{nope",
+                "[]",
+                "{} x",
+                "\u{feff}{}",
+                r#"{"Authority":"a",}"#,
+                r#"{"Authority":5}"#,
+                r#"{"DisablePasswordAuthentication":null}"#,
+                r#"{"DisablePasswordAuthentication":"true"}"#,
+            ]
+            for value in broken {
+                set_oidc(value)?
+                assert login_body(named("Kim", "Passw0rd!")).status == 500
+                assert login_body(by_key(key)).status == 500
+                assert login_as("nobody", "Passw0rd!")? == NOT_CORRECT
+            }
+            assert std.sys.Stdio.CaptureControl.stderr_text()?.contains("POST /api/account/login: the OpenID Connect setting cannot be read")
+        }
+    }
+}
+
+test "counts at the ends of what a row can hold neither end the process nor spoil the row" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let largest = std.i64.MAX
+            let smallest = std.i64.MIN
+
+            let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = $largest, RowVersion = $largest".exec()?
+            assert login_as("Kim", "wrong!")? == LOCKED_OUT
+            assert failures_of(kim)? == 0
+            assert sql"SELECT RowVersion FROM AspNetUsers WHERE Id = $kim".scalar<i64>()? == largest
+            assert login_as("Kim", "wrong!")? == LOCKED_OUT
+
+            let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = $smallest, RowVersion = $smallest, LockoutEnd = NULL".exec()?
+            assert login_as("Kim", "wrong!")? == NOT_CORRECT
+            assert failures_of(kim)? == smallest + 1
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert failures_of(kim)? == 0
+            assert sql"SELECT RowVersion FROM AspNetUsers WHERE Id = $kim".scalar<i64>()? < 0
+        }
+    }
+}

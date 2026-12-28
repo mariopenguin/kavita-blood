@@ -8,6 +8,24 @@ pub fn user_by_auth_key(key: str, now: str) -> Option<UserRow> needs { sql.Db } 
     user_by_id(id)?
 }
 
+/// The part of the `OidcConfiguration` setting that sign-in reads.
+@derive(std.Json)
+priv struct OidcSetting {
+    // The original ignores the stored `Enabled`: OpenID Connect is on when there is an authority.
+    @std.Json(rename: "Authority") authority: Option<str> = .None,
+    @std.Json(rename: "DisablePasswordAuthentication") disable_password_authentication: bool = false,
+}
+
+/// Whether OpenID Connect has taken the place of passwords. A missing setting or `null` says
+/// no; one that cannot be read fails, as it does in the original.
+pub fn password_sign_in_off() -> bool needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let stored = sql"SELECT Value FROM ServerSetting WHERE Key = 40".scalar_opt<str>()?
+    let .Some(value) = stored else { return false }
+    if value.trim() == "null" { return false }
+    let oidc: OidcSetting = std.json.decode(value)?
+    oidc.disable_password_authentication && !(oidc.authority ?? "").is_empty()
+}
+
 /// As Identity is set up by Kavita.
 priv const FAILURES_ALLOWED: i64 = 5
 priv const LOCKOUT_NS: i64 = 600_000_000_000
@@ -57,7 +75,7 @@ pub fn settle_attempt(user_id: i64, matched: bool) -> Attempt needs { sql.Db, st
 pub fn renew_security_stamp(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let security = kavita.auth.new_stamp()?
     let concurrency = new_guid()?
-    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id".exec()?
+    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
 }
 
 /// Puts `hash` in place of the hash a password was just checked against, unless it has changed
@@ -65,24 +83,24 @@ pub fn renew_security_stamp(user_id: i64) needs { sql.Db, std.sys.Random } fails
 pub fn replace_password_hash(user_id: i64, checked: str, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let security = kavita.auth.new_stamp()?
     let concurrency = new_guid()?
-    let _ = sql"UPDATE AspNetUsers SET PasswordHash = $hash, SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id AND PasswordHash = $checked".exec()?
+    let _ = sql"UPDATE AspNetUsers SET PasswordHash = $hash, SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id AND PasswordHash = $checked".exec()?
 }
 
 priv fn note_sign_in(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let concurrency = new_guid()?
-    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id".exec()?
+    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
 }
 
 priv fn count_failure(user: UserRow, at: std.time.Timestamp) -> Attempt needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let id = user.id
-    let count = user.access_failed_count + 1
+    let count = std.i64.saturating_add(user.access_failed_count, 1)
     let concurrency = new_guid()?
     if count < FAILURES_ALLOWED {
-        let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = $count, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $id".exec()?
+        let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = $count, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $id".exec()?
         return .Wrong
     }
     let end = "${stamp(std.time.Timestamp { ns: at.ns + LOCKOUT_NS })}+00:00"
-    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, LockoutEnd = $end, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $id".exec()?
+    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, LockoutEnd = $end, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $id".exec()?
     // An account with lockout off keeps the date but is not told, nor signed out.
     if !user.lockout_enabled { return .Wrong }
     renew_security_stamp(id)?

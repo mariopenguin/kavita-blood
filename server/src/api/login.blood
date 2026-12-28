@@ -31,7 +31,13 @@ pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { 
         return refused_login(BAD_CREDENTIALS)
     }
     if !kavita.db.roles_of(user.id)?.contains("Login") { return refused_login(said_to(user.id, "disabled-account")?) }
+    // Read for an API key too, which a setting that cannot be read stops as well.
+    let passwords_off = try { kavita.db.password_sign_in_off()? } catch {
+        std.json.Bad { .. } => fail failed("the OpenID Connect setting cannot be read"),
+        e => fail e,
+    }
     if !by_key {
+        if passwords_off { return refused_login(said_to(user.id, "password-authentication-disabled")?) }
         let outcome = try { password_attempt(user, password)? } catch {
             std.os.Errno { .. } => fail failed("no random bytes"),
             e => fail e,
