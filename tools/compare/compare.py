@@ -21,6 +21,8 @@ SHAPES = [
     ("<jwt>", re.compile(r"^eyJ[\w-]+\.[\w-]+\.[\w-]+$")),
 ]
 SECRET_KEYS = {"refreshToken", "apiKey", "key", "traceId"}
+# The API key at the end of a feed address, so that the rest of the address is still compared.
+FEED_KEY = re.compile(r"(/(?:api/opds|Kobo)/)[A-Za-z0-9]{8,32}$")
 
 
 def mask(value, key=None):
@@ -34,6 +36,7 @@ def mask(value, key=None):
         for name, shape in SHAPES:
             if shape.match(value):
                 return name
+        return FEED_KEY.sub(r"\1<key>", value)
     return value
 
 

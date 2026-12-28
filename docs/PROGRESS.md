@@ -96,7 +96,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
 - [x] 5.2 Crear y borrar
 - [x] 5.3 Renovar una y renovar todas
-- [ ] 5.4 Comparador
+- [x] 5.4 Comparador
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)

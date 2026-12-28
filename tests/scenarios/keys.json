@@ -1,0 +1,1333 @@
+[
+ {
+  "name": "no key without sign-in",
+  "method": "GET",
+  "path": "/api/account/auth-keys"
+ },
+ {
+  "name": "register",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": {
+   "username": "admin",
+   "password": "Passw0rd!",
+   "email": "a@b.com"
+  },
+  "save": {
+   "admin": "token"
+  },
+  "ignore": [
+   "preferences",
+   "kavitaVersion"
+  ]
+ },
+ {
+  "name": "list",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "opds-url ?authKeyId=1",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?AUTHKEYID=%201%20",
+  "method": "GET",
+  "path": "/api/account/opds-url?AUTHKEYID=%201%20",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=0x3",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=0x3",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=1&authKeyId=999",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1&authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=999",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=-1",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=-1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ",
+  "method": "GET",
+  "path": "/api/account/opds-url",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=abc",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=1.0",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1.0",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url ?authKeyId=2147483648",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=2147483648",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "opds-url without sign-in",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1"
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=1",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?AUTHKEYID=%201%20",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?AUTHKEYID=%201%20",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=0x3",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=0x3",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=1&authKeyId=999",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=1&authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=999",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=-1",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=-1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=abc",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=1.0",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=1.0",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url ?authKeyId=2147483648",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=2147483648",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81"
+  },
+  "ignore": [
+   "traceId"
+  ]
+ },
+ {
+  "name": "kobo-sync-url without sign-in",
+  "method": "GET",
+  "path": "/api/account/kobo-sync-url?authKeyId=1"
+ },
+ {
+  "name": "proxy",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81",
+   "X-Forwarded-Proto": "https",
+   "X-Forwarded-Host": "pub.example"
+  }
+ },
+ {
+  "name": "proxy lists",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81",
+   "X-Forwarded-Proto": "http, https",
+   "X-Forwarded-Host": "a.example, b.example:9"
+  }
+ },
+ {
+  "name": "bad forwarded host",
+  "method": "GET",
+  "path": "/api/account/opds-url?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books.test:81",
+   "X-Forwarded-Host": "bad host/x"
+  }
+ },
+ {
+  "name": "create no body",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Content-Type": "application/json"
+  },
+  "body": ""
+ },
+ {
+  "name": "create null",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "null"
+ },
+ {
+  "name": "create empty object",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "create array",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "[]"
+ },
+ {
+  "name": "create cut short",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "{\"keyLength\":8,\"name\":\"x\""
+ },
+ {
+  "name": "create trailing",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "{\"keyLength\":8,\"name\":\"x\"}x"
+ },
+ {
+  "name": "create trailing without name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "{\"keyLength\":8}x"
+ },
+ {
+  "name": "create no length",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "name": "x"
+  }
+ },
+ {
+  "name": "create no name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8
+  }
+ },
+ {
+  "name": "create short",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 7,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create long",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 33,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create zero",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 0,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create huge",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 99999999999,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create fraction",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8.5,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create null length",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": null,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create true",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": true,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create object",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": {},
+   "name": "x"
+  }
+ },
+ {
+  "name": "create padded",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": " 8",
+   "name": "x"
+  }
+ },
+ {
+  "name": "create decimal text",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": "8.0",
+   "name": "x"
+  }
+ },
+ {
+  "name": "create empty text",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": "",
+   "name": "x"
+  }
+ },
+ {
+  "name": "create min int",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": -2147483648,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create null name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": null
+  }
+ },
+ {
+  "name": "create empty name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": ""
+  }
+ },
+ {
+  "name": "create blank name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "  "
+  }
+ },
+ {
+  "name": "create number name",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": 5
+  }
+ },
+ {
+  "name": "create blank name and short",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 0,
+   "name": ""
+  }
+ },
+ {
+  "name": "create number expiry",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "x",
+   "expiresUtc": 5
+  }
+ },
+ {
+  "name": "create wrong case property",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "KEYLENGTH": 8.5,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create as text",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Content-Type": "text/plain"
+  },
+  "body": "{\"keyLength\":8,\"name\":\"x\"}"
+ },
+ {
+  "name": "create without sign-in",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "body": {
+   "keyLength": 8,
+   "name": "x"
+  }
+ },
+ {
+  "name": "create first",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "KEYLENGTH": "+12",
+   "Name": "first"
+  },
+  "save": {
+   "mine": "key",
+   "first": "id"
+  }
+ },
+ {
+  "name": "create taken first",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "first"
+  }
+ },
+ {
+  "name": "create taken FIRST",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "FIRST"
+  }
+ },
+ {
+  "name": "create taken opds",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "opds"
+  }
+ },
+ {
+  "name": "create taken kobo sync",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "kobo sync"
+  }
+ },
+ {
+  "name": "create taken Image-Only",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "Image-Only"
+  }
+ },
+ {
+  "name": "create taken before bad date",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "opds",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "create umlaut",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "ümlaut"
+  }
+ },
+ {
+  "name": "create umlaut taken",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "ÜMLAUT"
+  }
+ },
+ {
+  "name": "create spaced",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": " first"
+  }
+ },
+ {
+  "name": "create expiry None",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e0",
+   "expiresUtc": null
+  }
+ },
+ {
+  "name": "create expiry ''",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e1",
+   "expiresUtc": ""
+  }
+ },
+ {
+  "name": "create expiry '2030-01-02'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e2",
+   "expiresUtc": "2030-01-02"
+  },
+  "save": {
+   "dated": "id"
+  }
+ },
+ {
+  "name": "create expiry '2030-1-2'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e3",
+   "expiresUtc": "2030-1-2"
+  }
+ },
+ {
+  "name": "create expiry '2030-01'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e4",
+   "expiresUtc": "2030-01"
+  }
+ },
+ {
+  "name": "create expiry '01/02/2030'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e5",
+   "expiresUtc": "01/02/2030"
+  }
+ },
+ {
+  "name": "create expiry '2030-01-02 03:04'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e6",
+   "expiresUtc": "2030-01-02 03:04"
+  }
+ },
+ {
+  "name": "create expiry '2030-01-02T03:04:05'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e7",
+   "expiresUtc": "2030-01-02T03:04:05"
+  }
+ },
+ {
+  "name": "create expiry '2030-01-02T03:04:05Z'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e8",
+   "expiresUtc": "2030-01-02T03:04:05Z"
+  }
+ },
+ {
+  "name": "create expiry '2030-01-02T03:04:05+02:00'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e9",
+   "expiresUtc": "2030-01-02T03:04:05+02:00"
+  }
+ },
+ {
+  "name": "create expiry '9999-12-31'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e10",
+   "expiresUtc": "9999-12-31"
+  }
+ },
+ {
+  "name": "create expiry '2000-01-01T00:00:00Z'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 32,
+   "name": "e11",
+   "expiresUtc": "2000-01-01T00:00:00Z"
+  }
+ },
+ {
+  "name": "create bad expiry ' '",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": " "
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '2030'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "2030"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '2030-13-01'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "2030-13-01"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '2029-02-29'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "2029-02-29"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '2030-01-02T03'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "2030-01-02T03"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '2030-01-02T24:00:00'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "2030-01-02T24:00:00"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "create bad expiry '9999-12-31T23:59:59-01:00'",
+  "method": "POST",
+  "path": "/api/account/create-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "bad",
+   "expiresUtc": "9999-12-31T23:59:59-01:00"
+  },
+  "ignore": [
+   "details"
+  ]
+ },
+ {
+  "name": "list after creating",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "sign in with the new key",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "x-api-key": "{mine}"
+  },
+  "ignore": [
+   "*.lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "rotate opds",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 16,
+   "name": "ignored",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "rotate dated",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId={dated}",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 16,
+   "name": "ignored",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "rotate nothing ?authKeyId=999",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 16,
+   "name": "ignored",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "rotate nothing ",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 16,
+   "name": "ignored",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "rotate bad id",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 16,
+   "name": "ignored",
+   "expiresUtc": "garbage"
+  }
+ },
+ {
+  "name": "rotate bad id and length",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 6,
+   "name": "q"
+  }
+ },
+ {
+  "name": "rotate bad id and fraction",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": "{\"keyLength\":6.5,\"name\":\"q\"}"
+ },
+ {
+  "name": "rotate bad id no body",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Content-Type": "application/json"
+  },
+  "body": ""
+ },
+ {
+  "name": "rotate short",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 7,
+   "name": "q"
+  }
+ },
+ {
+  "name": "rotate no name",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8
+  }
+ },
+ {
+  "name": "rotate mine",
+  "method": "POST",
+  "path": "/api/account/rotate-auth-key?authKeyId={first}",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "body": {
+   "keyLength": 8,
+   "name": "q"
+  },
+  "save": {
+   "rotated": "key"
+  },
+  "ignore": [
+   "lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "old key refused",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "x-api-key": "{mine}"
+  }
+ },
+ {
+  "name": "delete opds",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete image-only",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=2",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete nothing",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=999",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete no id",
+  "method": "DELETE",
+  "path": "/api/account/auth-key",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete bad id",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=abc",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete without sign-in",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=3"
+ },
+ {
+  "name": "delete kobo",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=3",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete kobo again",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId=3",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "delete mine",
+  "method": "DELETE",
+  "path": "/api/account/auth-key?authKeyId={first}",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "deleted key refused",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "x-api-key": "{rotated}"
+  }
+ },
+ {
+  "name": "rotate all",
+  "method": "POST",
+  "path": "/api/account/rotate-all-keys",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  }
+ },
+ {
+  "name": "list after rotating",
+  "method": "GET",
+  "path": "/api/account/auth-keys",
+  "headers": {
+   "Authorization": "Bearer {admin}"
+  },
+  "ignore": [
+   "*.lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "rotate all without sign-in",
+  "method": "POST",
+  "path": "/api/account/rotate-all-keys"
+ }
+]
