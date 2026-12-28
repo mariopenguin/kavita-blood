@@ -33,7 +33,7 @@ test "health answers like Kavita, and an unknown route is not found" {
         defer std.r#test.TempDir.close_quiet(move t)
         assert kavita.db.open_config(dir) is .Ok(_)
         let settings = load_settings(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.api.KeyAccessLog, Api(settings, kavita.api.route_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.api.KeyAccessLog, kavita.auth.Pbkdf2Check, Api(settings, kavita.api.route_table()) } {
             let res = http.call_exchange(http.TestReq.get("/api/health"))
             assert res.status == 200
             assert res.body_text()? == "Ok"

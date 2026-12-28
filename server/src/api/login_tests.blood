@@ -1,0 +1,112 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+/// Does the real check, and writes down every hash it was asked about.
+priv layer Recorded: kavita.auth.PasswordCheck needs { sql.Db } {
+    fn matches(stored: str, password: str) -> bool {
+        let _ = sql"INSERT INTO Checks (Hash) VALUES ($stored)".exec() ?? 0
+        kavita.auth.verify_password(stored, password)
+    }
+}
+
+/// The hashes checked since the last call.
+priv fn checked() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let seen: Vec<str> = []
+    for row in sql"SELECT Hash AS hash FROM Checks ORDER BY rowid".query_as<CheckedHash>()? { seen.push(row.hash.clone()) }
+    let _ = sql"DELETE FROM Checks".exec()?
+    seen
+}
+
+@derive(sql.Row)
+priv struct CheckedHash { hash: str }
+
+priv fn login_body(body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/api/account/login").header("Content-Type", "application/json").body_text(body))
+}
+
+priv fn login_as(name: str, password: str) -> str needs { http.Exchange } fails { std.Malformed } {
+    said(login_body(named(name, password)))?
+}
+
+priv const NOT_CORRECT: str = "401 text/plain; charset=utf-8 Your credentials are not correct"
+
+/// Kim with a password, and `name`'s roles and stored hash as given.
+priv fn person(name: str, hash: str, roles: Vec<str>) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    kavita.db.create_user(name, "$name@x", hash, roles)?
+}
+
+test "who gets in, and that a refusal looks the same and costs one check" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Recorded, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let _ = sql"CREATE TABLE Checks (Hash TEXT)".exec()?
+            let good = kavita.auth.hash_password("Passw0rd!")?
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", good, roles)?
+            let _ = person("broken", "!!!!", roles)?
+
+            let res = login_body(r#"{"userName":"kIM","password":"Passw0rd!"}"#)
+            let text = res.body_text()?
+            assert res.status == 200 && res.header("Content-Type") == .Some("application/json; charset=utf-8")
+            assert text.starts_with(r#"{"id":1,"oidcId":null,"username":"Kim","email":"Kim@x","roles":["Login"],"token":"eyJ"#)
+            // Read back from the database, the dates carry no zone.
+            assert !text.contains("Z\",\"authKeys\"")
+            let seen = checked()?
+            assert seen.len() == 1 && seen[0] == good
+
+            assert login_as("Kim", "passw0rd!")? == NOT_CORRECT
+            let seen = checked()?
+            assert seen.len() == 1 && seen[0] == good
+
+            assert login_as("nobody", "Passw0rd!")? == NOT_CORRECT
+            let seen = checked()?
+            assert seen.len() == 1 && seen[0] == kavita.auth.UNMATCHABLE_HASH
+
+            assert login_as("broken", "Passw0rd!")? == NOT_CORRECT
+            let seen = checked()?
+            assert seen.len() == 1 && seen[0] == kavita.auth.UNMATCHABLE_HASH
+
+            assert login_as("", "")? == NOT_CORRECT
+
+            // An API key stands for the password, whatever the name says.
+            let key = sql"SELECT \"Key\" FROM AppUserAuthKey WHERE AppUserId = $kim ORDER BY Id LIMIT 1".scalar<str>()?
+            let _ = checked()?
+            assert login_body("{\"username\":\"\",\"password\":\"\",\"apiKey\":\"$key\"}").status == 200
+            assert checked()?.is_empty()
+            assert said(login_body(r#"{"username":"Kim","password":"Passw0rd!","apiKey":"abcdefgh"}"#))? == NOT_CORRECT
+            let _ = sql"UPDATE AppUserAuthKey SET ExpiresAtUtc = '2020-01-01 00:00:00' WHERE AppUserId = $kim".exec()?
+            assert said(login_body("{\"username\":\"Kim\",\"password\":\"Passw0rd!\",\"apiKey\":\"$key\"}"))? == NOT_CORRECT
+
+            // Without the role to sign in, the password is not looked at, in the user's language.
+            let _ = sql"DELETE FROM AspNetUserRoles WHERE UserId = $kim".exec()?
+            let _ = checked()?
+            assert login_as("Kim", "wrong!")? == "401 text/plain; charset=utf-8 Your account is disabled. Contact the server admin."
+            assert checked()?.is_empty()
+            let _ = sql"UPDATE AppUserPreferences SET Locale = 'es' WHERE AppUserId = $kim".exec()?
+            assert login_as("Kim", "wrong!")? == "401 text/plain; charset=utf-8 ${translate("disabled-account", "es")}"
+        }
+    }
+}
+
+test "a login body needs a name and a password, though empty ones are accepted" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let user = r#""Username":["The Username field is required."]"#
+            assert said(login_body("{}"))? == problem_400("{\"Password\":[\"The Password field is required.\"],$user}")
+            assert said(login_body(r#"{"password":"","username":null}"#))? == problem_400("{$user}")
+            assert said(login_body(""))? == problem_400(r#"{"":["A non-empty request body is required."],"loginDto":["The loginDto field is required."]}"#)
+        }
+    }
+}
+
+test "the hash nobody's password makes costs what a new one does" {
+    assert kavita.auth.is_password_hash(kavita.auth.UNMATCHABLE_HASH)
+    assert !kavita.auth.needs_rehash(kavita.auth.UNMATCHABLE_HASH)
+}

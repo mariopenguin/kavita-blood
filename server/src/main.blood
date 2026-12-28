@@ -8,7 +8,7 @@ priv const BACKLOG: i32 = 1024
 priv const DEFAULT_IP_ADDRESSES: str = "0.0.0.0,::"
 
 /// The HTTP server over `table`. The settings and the database are opened once, at start-up.
-pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.api.KeyAccess } {
+pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.api.KeyAccess, kavita.auth.PasswordCheck } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         kavita.api.add_routes(table.view_of(), mut b)?
     }
@@ -56,7 +56,7 @@ priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Resul
         // Two ways into the database: noting a key's access gives up at once when another writer
         // holds it, while every other statement waits its turn.
         provide { sql.sqlite.Open(db, busy_ms: 0) } {
-            provide { kavita.api.KeyAccessLog } {
+            provide { kavita.api.KeyAccessLog, kavita.auth.Pbkdf2Check } {
                 provide { sql.sqlite.Open(db, .{}), Api(settings, kavita.api.route_table()) } {
                     let listener = try { open_listener(address, means_every_address(settings.ip_addresses))? } catch {
                         ListenFailed { message } => return .Err(message.clone()),

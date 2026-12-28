@@ -443,6 +443,9 @@
   "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\", \"email\": \"\"}",
   "headers": {
    "Content-Type": "application/json"
+  },
+  "save": {
+   "apiKey": "apiKey"
   }
  },
  {
@@ -473,6 +476,132 @@
   "method": "POST",
   "path": "/api/account/register",
   "body": "{}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: empty",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: null",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "null",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: not json",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "hello",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: empty object",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: null name",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\":null,\"password\":\"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: number as api key",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\":\"a\",\"password\":\"b\",\"apiKey\":5}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: both empty",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"\", \"password\": \"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: right",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: name in another case",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"aDMIN.x\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: wrong password",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: unknown name",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"nobody\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: empty api key",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\", \"apiKey\": \"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: unknown api key",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\", \"apiKey\": \"abcdefgh\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "login: api key",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\":\"\",\"password\":\"\",\"apiKey\":\"{apiKey}\"}",
   "headers": {
    "Content-Type": "application/json"
   }

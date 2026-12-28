@@ -36,7 +36,7 @@ test "the first registration makes the only admin" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         assert kavita.db.open_config(dir) is .Ok(_)
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), route_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
             assert exists()? == "200 application/json; charset=utf-8 false"
             let res = register_body(r#"{"username":"Admin.X","password":"Passw0rd!","email":""}"#)
             let text = res.body_text()?
@@ -67,7 +67,7 @@ test "what a registration needs is judged as the original judges it" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         assert kavita.db.open_config(dir) is .Ok(_)
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), route_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
             let no_user = r#""Username":["The Username field is required."]"#
             let no_password = r#""Password":["The Password field is required."]"#
             let length = r#""The field Password must be a string with a minimum length of 6 and a maximum length of 256.""#
