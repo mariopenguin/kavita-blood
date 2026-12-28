@@ -29,3 +29,125 @@ test "preferences are those of the caller, and none are an empty 204" {
         }
     }
 }
+
+priv const SENT: str = r#"{"theme":{"id":1,"name":"Dark","normalizedName":"dark","fileName":"dark.scss","isDefault":true,"provider":1,"previewUrls":[""],"description":"Default theme shipped with Kavita","author":null,"compatibleVersion":null,"selector":"bg-dark"},"globalPageLayoutMode":0,"blurUnreadSummaries":false,"promptForDownloadSize":true,"noTransitions":false,"collapseSeriesRelationships":false,"locale":"en","colorScapeEnabled":true,"dataSaver":false,"promptForRereadsAfter":30,"onDeckProgressDays":30,"onDeckUpdateDays":7,"customKeyBinds":{},"aniListScrobblingEnabled":false,"wantToReadSync":false,"bookReaderHighlightSlots":[{"id":1,"slotNumber":0,"color":{"r":0,"g":255,"b":255,"a":0.4}},{"id":2,"slotNumber":1,"color":{"r":0,"g":255,"b":0,"a":0.4}},{"id":3,"slotNumber":2,"color":{"r":255,"g":255,"b":0,"a":0.4}},{"id":4,"slotNumber":3,"color":{"r":255,"g":165,"b":0,"a":0.4}},{"id":5,"slotNumber":4,"color":{"r":255,"g":0,"b":255,"a":0.4}}],"socialPreferences":{"shareReviews":false,"shareAnnotations":false,"viewOtherAnnotations":false,"socialLibraries":[],"socialMaxAgeRating":-1,"socialIncludeUnknowns":true,"shareProfile":false},"opdsPreferences":{"embedProgressIndicator":true,"includeContinueFrom":true},"koboSyncPreferences":{"syncItemLimit":100,"forwardToKoboStore":true,"createOnDeckCollection":true,"librarySyncEnabled":false,"syncLibraries":[],"readingListSyncEnabled":false,"syncReadingLists":[],"collectionSyncEnabled":false,"syncCollections":[],"managedCollection":0,"hasManagedCollection":false}}"#
+
+priv fn send_body(token: str, body: str) -> http.TestRes needs { http.Exchange } {
+    let req = http.TestReq.post("/api/users/update-preferences").header("Content-Type", "application/json")
+    if token.is_empty() { return http.call_exchange(req.body_text(body)) }
+    http.call_exchange(req.bearer(token).body_text(body))
+}
+
+priv fn sent() -> str { SENT.clone() }
+
+priv fn text_of_column(user: i64, column: str) -> str needs { sql.Db } fails { sql.Error } {
+    let found = match column {
+        "CustomKeyBinds" => sql"SELECT CustomKeyBinds FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+        "BookReaderHighlightSlots" => sql"SELECT BookReaderHighlightSlots FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+        "SocialPreferences" => sql"SELECT SocialPreferences FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+        "KoboSyncPreferences" => sql"SELECT KoboSyncPreferences FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+        "Locale" => sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+        _ => sql"SELECT CAST(PromptForRereadsAfter AS TEXT) || ' ' || CAST(OnDeckUpdateDays AS TEXT) || ' ' || CAST(ThemeId AS TEXT) || ' ' || CAST(AniListScrobblingEnabled AS TEXT) FROM AppUserPreferences WHERE AppUserId = $user".scalar_opt<str>()?,
+    }
+    found ?? ""
+}
+
+test "a body is saved for the caller and answered as it was understood" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+            let other = kavita.db.create_user("other", "other@x", "hash", roles)?
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP-kim' WHERE Id = $kim".exec()?
+            let _ = sql"INSERT INTO AppUserCollection (Id, AgeRating, AppUserId, CoverImageLocked, Created, CreatedUtc, LastModified, LastModifiedUtc, LastSyncUtc, MissingSeriesFromSource, NormalizedTitle, Promoted, Source, Title, TotalSourceCount) VALUES (4, 0, $other, 0, 'x', 'x', 'x', 'x', 'x', '', 'c', 1, 0, 'c', 0), (5, 0, $other, 0, 'x', 'x', 'x', 'x', 'x', '', 'd', 0, 0, 'd', 0)".exec()?
+            let token = token_for(kim, "kim", roles)?
+            let untouched = text_of_column(other, "Locale")?
+
+            let body = sent()
+            body = body.replace(r#""promptForRereadsAfter":30"#, r#""promptForRereadsAfter":-5"#)
+            body = body.replace(r#""onDeckUpdateDays":7"#, r#""onDeckUpdateDays":"+09""#)
+            body = body.replace(r#""locale":"en""#, r#""locale":"es""#)
+            body = body.replace(r#""aniListScrobblingEnabled":false"#, r#""aniListScrobblingEnabled":true,"appUserId":2"#)
+            body = body.replace(r#""customKeyBinds":{}"#, r#""customKeyBinds":{"goto":[{"KEY":"é<\"\n"},null],"99":null}"#)
+            body = body.replace(r#""socialLibraries":[]"#, r#""socialLibraries":[1,2]"#)
+            body = body.replace(r#""syncCollections":[]"#, r#""syncCollections":[5,4,9,4]"#)
+            body = body.replace(r#""managedCollection":0"#, r#""managedCollection":4"#)
+
+            let res = send_body(token, body)
+            assert res.status == 200
+            assert header_of(res, "Content-Type") == "application/json; charset=utf-8"
+            let answer = res.body_text()?
+            // The body comes back, clamping and ignoring undone, but for the social libraries.
+            assert answer.contains(r#""promptForRereadsAfter":-5,"onDeckProgressDays":30,"onDeckUpdateDays":9,"#)
+            assert answer.contains(r#""aniListScrobblingEnabled":true"#)
+            assert answer.contains(r#""socialLibraries":[],"#)
+            assert answer.contains(r#""syncCollections":[5,4,9,4],"managedCollection":4,"hasManagedCollection":true}}"#)
+            assert answer.contains(r#""customKeyBinds":{"GoTo":[{"key":"é<\"\n","control":false,"shift":false,"meta":false,"alt":false,"controllerSequence":null},null],"99":null}"#)
+
+            assert text_of_column(kim, "numbers")? == "0 9 1 0"
+            assert text_of_column(kim, "Locale")? == "es"
+            assert text_of_column(kim, "CustomKeyBinds")? == r#"{"GoTo":[{"Key":"\u00E9\u003C\u0022\n","Control":false,"Shift":false,"Meta":false,"Alt":false,"ControllerSequence":null},null],"99":null}"#
+            assert text_of_column(kim, "KoboSyncPreferences")?.contains(r#""SyncCollections":[4,4],"ManagedCollection":4,"HasManagedCollection":true}"#)
+            assert text_of_column(kim, "SocialPreferences")?.contains(r#""SocialLibraries":[],"#)
+            assert text_of_column(other, "Locale")? == untouched
+
+            // What was saved can be read again, and by signing in.
+            let read = get("/api/users/get-preferences", token)
+            assert read.status == 200
+            assert read.body_text()?.contains(r#""99":null"#)
+        }
+    }
+}
+
+test "a refused body changes nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP-kim' WHERE Id = $kim".exec()?
+            let token = token_for(kim, "kim", roles)?
+            let before = text_of_column(kim, "numbers")?
+            let changed = sent().replace(r#""onDeckUpdateDays":7"#, r#""onDeckUpdateDays":3"#)
+
+            assert send_body("", changed).status == 401
+            let empty = send_body(token, "{}")
+            assert empty.status == 400
+            assert empty.body_text()?.contains(r#""errors":{"Theme":["The Theme field is required."],"Locale":["The Locale field is required."],"BookReaderHighlightSlots":["The BookReaderHighlightSlots field is required."]}"#)
+            let typed = send_body(token, r#"{"customKeyBinds":{"Nope":[]}}"#)
+            assert typed.body_text()?.contains("Path: $$.customKeyBinds.Nope | LineNumber: 0 | BytePositionInLine: 26.")
+            let limit = send_body(token, changed.replace(r#""syncItemLimit":100"#, r#""syncItemLimit":24"#))
+            assert limit.body_text()?.contains("The field SyncItemLimit must be between 25 and 100.")
+            let theirs = send_body(token, changed.replace(r#""managedCollection":0"#, r#""managedCollection":5"#))
+            assert theirs.status == 400
+            assert theirs.body_text()?.contains(r#""title":"Bad Request""#)
+            assert send_body(token, changed.replace(r#""socialLibraries":[]"#, r#""socialLibraries":null"#)).status == 500
+            assert send_body(token, changed.replace(r#""a":0.4"#, r#""a":1e39"#)).status == 500
+            // The original fails on such a theme while validating, before anything else is judged.
+            let nameless = changed.replace(r#""name":"Dark""#, r#""name":null"#)
+            assert send_body(token, nameless).status == 500
+            assert send_body(token, nameless.replace(r#""locale":"en""#, r#""locale":null"#)).status == 500
+            assert text_of_column(kim, "numbers")? == before
+
+            let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) SELECT $kim, Id FROM AspNetRoles WHERE Name = 'Read Only'".exec()?
+            let read_only: Vec<str> = ["Login", "Read Only"]
+            let denied = send_body(token_for(kim, "kim", read_only)?, changed)
+            assert denied.status == 400
+            assert denied.body_text()? == "You are not permitted to this operation"
+        }
+    }
+}
+
+test "floats are written as .NET writes them" {
+    let cases: Vec<(f32, str)> = [(0.4, "0.4"), (0.0, "0"), (1.0, "1"), (100.5, "100.5"), (0.0001, "0.0001"), (0.00001, "1E-05"), (0.000015, "1.5E-05"), (-0.0000001, "-1E-07"), (123456.78, "123456.78"), (16777216.0, "16777216"), (100000000.0, "100000000"), (1000000000.0, "1E+09"), (123456789012.0, "1.2345679E+11"), (340282350000000000000000000000000000000.0, "3.4028235E+38")]
+    for (value, want) in cases {
+        assert dotnet_float(value) == want
+    }
+}
