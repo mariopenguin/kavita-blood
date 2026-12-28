@@ -29,6 +29,7 @@ pub enum Action {
     OidcAuthenticated,
     EmailConfirmed,
     EmailValid,
+    GetPreferences,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -70,6 +71,7 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/account/oidc-authenticated", .Anyone, .OidcAuthenticated),
         route(.Get, "/api/account/email-confirmed", .SignedIn, .EmailConfirmed),
         route(.Get, "/api/account/is-email-valid", .SignedIn, .EmailValid),
+        route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
     ]
 }
 
@@ -174,6 +176,7 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .OidcAuthenticated => oidc_authenticated_answer(),
             .EmailConfirmed => email_confirmed_answer(caller_id(caller)?)?,
             .EmailValid => email_valid_answer(caller_id(caller)?)?,
+            .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
         }
     } catch {
         Failed { what } => {

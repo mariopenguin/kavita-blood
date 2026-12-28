@@ -116,7 +116,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 6.14 Revisión, correcciones y `main`
 
 **7. Preferencias** (grupo A)
-- [ ] 7.1 Leer
+- [x] 7.1 Leer
 - [ ] 7.2 Guardar, con los límites del original
 - [ ] 7.3 Comparador
 - [ ] 7.4 Revisión, correcciones y `main`
