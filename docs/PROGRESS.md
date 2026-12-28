@@ -30,7 +30,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 
 **Excepción de Mario para la noche del 28 al 29 de diciembre de 2026** (hora de Madrid):
 - De 23:00 a 9:00 se puede gastar toda la cuota; no se aplican los límites de arriba.
-- Desde las 8:15 no se empieza nada, y antes de las 8:55 está todo guardado y parado.
+- Se trabaja hasta el final: a las 8:53 se guarda todo y a las 9:00 está parado.
 - **Desde las 9:00 no se gasta nada hasta que Mario lo diga**, aunque se haya renovado la cuota semanal.
 
 ## Fase 0. Cimientos: hecha, en `main`
