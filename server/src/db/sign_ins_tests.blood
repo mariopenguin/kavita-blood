@@ -2,7 +2,7 @@ namespace kavita.db
 
 priv fn settle_once(db: str, user: i64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     provide { sql.sqlite.Open(db, .{}) } {
-        settle_attempt(user, false)? is .Wrong
+        settle_attempt(user, "h", false)? is .Wrong
     }
 }
 
@@ -44,7 +44,7 @@ test "a right password that loses the race to a lockout is told no more than a w
             let roles: Vec<str> = ["Login"]
             let kim = create_user("Kim", "kim@x", "h", roles)?
             let _ = sql"UPDATE AspNetUsers SET LockoutEnd = '2999-01-01 00:00:00+00:00', AccessFailedCount = 3 WHERE Id = $kim".exec()?
-            assert settle_attempt(kim, true)? is .Locked
+            assert settle_attempt(kim, "h", true)? is .Locked
             assert failures(kim)? == 3
         }
     }

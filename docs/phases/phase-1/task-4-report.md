@@ -145,3 +145,21 @@ Commands, from the worktree:
   written `lastAccessedAtUtc` (it does so in a background job).
 - Differences: a locked account cannot renew (the original allows it with a token an API-key sign-in got
   during the lockout); a reused refresh token is refused (see 4.9).
+
+## Fixes for 4.6 to 4.8 (4.8c)
+- `password-authentication-disabled`: the original ignores the stored `Enabled`; OpenID Connect is on when
+  `Authority` is not empty. With `DisablePasswordAuthentication`, after the role check and before lockout
+  and password; API keys still work. No row or `null`: passwords work. Unreadable JSON or a wrong type: 500
+  for every sign-in of a known user with the role, API key too (only the two fields read are type checked here).
+- The original rewrites `Authority` from `appsettings.json` at each start; this server only reads the row.
+- Failure count saturates; `RowVersion + 1` in SQL saturates too. No other unchecked arithmetic on stored or
+  request values was found in the files of 4.1 to 4.8.
+- A hash changed during the check is a wrong password; the role is judged again on the re-read row.
+- A failed rehash and each refusal leave one log line. The HTTP package does not give the peer's address:
+  the line has the last `X-Forwarded-For` address, which a client with no proxy in front can forge.
+
+Commands, from the worktree:
+- Oracle: `tools/reference/start.sh 5015` on a copy of `.reference`, setting 40 edited with Python's sqlite3.
+- `blood test server/src/api/login_review_tests.blood`: red 3/3 then green (items 1, 2); red 3/7, then 10/10
+  with `sign_ins_tests.blood` (items 3 to 6; the stamp test of item 4 was seen red by changing the code).
+- `blood lint`: nothing new in the touched files. `tools/step.sh` runs check and the whole suite.
