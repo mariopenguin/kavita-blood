@@ -97,3 +97,5 @@ Note: the original does not start with NULL highlight slots, so such a database 
 Task 4: review of 4.6-4.8 (d15863d..b98e1ec): needs fixes, no Critical, 3 Important, 4 Minor. Fix round 1/5: task-4-fixes-2.md. 4.8c now; 4.8d (workers) after 4.11, because it touches the same handlers.
 Ruling: password sign-in turned off by the owner is respected although OIDC is not ported yet: opening an account the owner closed is worse than having to change the setting — costs a support question if wrong. API keys still sign in, as in the original.
 Ruling: main may move before 4.8d, since nobody runs this server yet and the stall is written down; phase 1 does not close without 4.8d.
+Task 4: steps 4.1-4.5 complete (1e5fb05..ad892f4, scoped re-review approved). main waits for 4.8c and its check, since the same history holds 4.6.
+Deferred minors: json_scan.blood:117 quotes the rest of a bad body without a limit (cap it, 16 KB); a property name with both a lone surrogate and invalid UTF-8 is ignored, not refused (body.blood:137); two texts for `{"a":/x}` and for text after a root null.
