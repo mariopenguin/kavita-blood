@@ -45,15 +45,15 @@ test "a token issued by Kavita is read" {
 test "issuing writes the claims Kavita writes, in its order" {
     let admin = Session { user_id: 1, username: "admin", stamp: "GARG5TAAHQ5KCLGAANQW4OIXM4Q2QFUH", roles: ["Admin", "Login"] }
     // HS512 is deterministic, so the same claims give the original's very bytes.
-    assert issue(admin, KAVITA_KEY, ISSUED) == KAVITA_TOKEN
+    assert issue(admin, KAVITA_KEY, ISSUED)? == KAVITA_TOKEN
 }
 
 test "one role is text, several are a list, none is left out" {
-    let one = payload_of(issue(session(["Login"]), KAVITA_KEY, 1000))
+    let one = payload_of(issue(session(["Login"]), KAVITA_KEY, 1000)?)
     assert one == "{\"name\":\"ana \\\"a\\\" ñ\",\"nameid\":\"7\",\"SecurityStamp\":\"STAMP\",\"role\":\"Login\",\"nbf\":1000,\"exp\":260200,\"iat\":1000}"
-    let two = payload_of(issue(session(["Login", "Bookmark"]), KAVITA_KEY, 1000))
+    let two = payload_of(issue(session(["Login", "Bookmark"]), KAVITA_KEY, 1000)?)
     assert two.contains("\"role\":[\"Login\",\"Bookmark\"],\"nbf\"")
-    let none = payload_of(issue(session([]), KAVITA_KEY, 1000))
+    let none = payload_of(issue(session([]), KAVITA_KEY, 1000)?)
     assert none.contains("\"SecurityStamp\":\"STAMP\",\"nbf\"")
 }
 
@@ -61,7 +61,7 @@ test "an issued token is read back" {
     for count in 0..3 {
         let roles: Vec<str> = []
         for i in 0..count { roles.push("R$i") }
-        let .Some(s) = read(issue(session(move roles), KAVITA_KEY, 1000), KAVITA_KEY, 1000) else {
+        let .Some(s) = read(issue(session(move roles), KAVITA_KEY, 1000)?, KAVITA_KEY, 1000) else {
             assert false
             return
         }
@@ -80,10 +80,25 @@ test "an expired token is not read once the five minutes of allowance pass" {
     assert read(KAVITA_TOKEN, KAVITA_KEY, ISSUED - 301).is_none()
 }
 
-test "another key does not read it, and a short key neither signs nor reads" {
+test "another key, or a short one, does not read it" {
     assert read(KAVITA_TOKEN, KAVITA_KEY.replace("N", "M"), ISSUED).is_none()
     assert read(KAVITA_TOKEN, "short", ISSUED).is_none()
-    assert issue(session([]), "short", ISSUED) == ""
+}
+
+test "a key under 64 bytes is reported, not signed with" {
+    let outcome = try issue(session([]), "short", ISSUED)
+    assert outcome is .Err(.KeyTooShort { min: 64, actual: 5 })
+}
+
+test "a username with control characters is escaped and comes back whole" {
+    let odd = Session { user_id: 7, username: "a\nb\tc\rd\x01e\0f", stamp: "STAMP", roles: [] }
+    let token = issue(odd, KAVITA_KEY, 1000)?
+    assert payload_of(token).contains("\"name\":\"a\\nb\\tc\\rd\\u0001e\\u0000f\"")
+    let .Some(s) = read(token, KAVITA_KEY, 1000) else {
+        assert false
+        return
+    }
+    assert s.username == odd.username
 }
 
 const PAYLOAD: str = "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",\"exp\":2000}"
@@ -122,4 +137,34 @@ test "a signed token with missing or wrongly typed claims is not read" {
         assert token != ""
         assert read(token, KAVITA_KEY, 1000).is_none()
     }
+}
+
+test "the refresh reader takes a token whatever its lifetime" {
+    assert read(KAVITA_TOKEN, KAVITA_KEY, std.i64.MAX).is_none()
+    let .Some(s) = read_for_refresh(KAVITA_TOKEN, KAVITA_KEY) else {
+        assert false
+        return
+    }
+    assert s.user_id == 1
+    assert s.stamp == "GARG5TAAHQ5KCLGAANQW4OIXM4Q2QFUH"
+    assert s.roles.len() == 2
+    // Long expired, not yet valid, and the ends of the range.
+    for times in ["\"exp\":1", "\"nbf\":9223372036854775807,\"exp\":9223372036854775807", "\"exp\":-9223372036854775808"] {
+        let payload = "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",$times}"
+        assert read_for_refresh(signed(payload, .HS512, KAVITA_KEY), KAVITA_KEY).is_some()
+    }
+}
+
+test "the refresh reader still checks the signature, the algorithm and the claims" {
+    assert read_for_refresh(KAVITA_TOKEN, KAVITA_KEY.replace("N", "M")).is_none()
+    assert read_for_refresh(KAVITA_TOKEN, "short").is_none()
+    assert read_for_refresh(signed(PAYLOAD, .HS256, KAVITA_KEY), KAVITA_KEY).is_none()
+    let body = std.enc.base64_str(std.bytes.of_str(PAYLOAD), .UrlNoPad)
+    assert read_for_refresh("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.", KAVITA_KEY).is_none()
+    assert read_for_refresh("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.AAAA", KAVITA_KEY).is_none()
+    for bad in ["", "..", "a.b.c", "$KAVITA_TOKEN.x"] {
+        assert read_for_refresh(bad, KAVITA_KEY).is_none()
+    }
+    let wrong = "{\"name\":\"a\",\"nameid\":1,\"SecurityStamp\":\"S\",\"exp\":1}"
+    assert read_for_refresh(signed(wrong, .HS512, KAVITA_KEY), KAVITA_KEY).is_none()
 }
