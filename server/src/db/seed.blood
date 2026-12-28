@@ -1,7 +1,7 @@
 /// The rows a new database starts with, as Kavita's `Seed.cs` writes them.
 namespace kavita.db
 
-priv const KAVITA_VERSION: str = "0.9.2.0"
+pub const KAVITA_VERSION: str = "0.9.2.0"
 
 /// Name and normalized name, in the order that gives Kavita's ids.
 priv const ROLES: [(str, str); 9] = [

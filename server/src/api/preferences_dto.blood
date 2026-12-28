@@ -1,0 +1,219 @@
+/// A user's preferences as the original sends them.
+///
+/// Kavita keeps the structured ones as JSON text with its own property names, and reads them into
+/// objects before sending: unknown properties are dropped, missing ones take their defaults and
+/// names change case. Hence each property here is read under one name and written under another.
+namespace kavita.api
+
+@derive(std.Json)
+pub struct Color {
+    @std.Json(rename: "r", alias: "R") pub r: i64 = 0,
+    @std.Json(rename: "g", alias: "G") pub g: i64 = 0,
+    @std.Json(rename: "b", alias: "B") pub b: i64 = 0,
+    /// Kept as text: .NET writes a whole number without a fraction, which no float type here does.
+    @std.Json(rename: "a", alias: "A", raw: true) pub a: str = "0",
+}
+
+@derive(std.Json)
+pub struct HighlightSlot {
+    @std.Json(rename: "id", alias: "Id") pub id: i64 = 0,
+    @std.Json(rename: "slotNumber", alias: "SlotNumber") pub slot_number: i64 = 0,
+    @std.Json(rename: "color", alias: "Color") pub color: Color,
+}
+
+@derive(std.Json)
+pub struct KeyBind {
+    @std.Json(rename: "key", alias: "Key") pub key: str,
+    @std.Json(rename: "control", alias: "Control") pub control: bool = false,
+    @std.Json(rename: "shift", alias: "Shift") pub shift: bool = false,
+    @std.Json(rename: "meta", alias: "Meta") pub meta: bool = false,
+    @std.Json(rename: "alt", alias: "Alt") pub alt: bool = false,
+    @std.Json(rename: "controllerSequence", alias: "ControllerSequence") pub controller_sequence: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct SocialPreferences {
+    @std.Json(rename: "shareReviews", alias: "ShareReviews") pub share_reviews: bool = false,
+    @std.Json(rename: "shareAnnotations", alias: "ShareAnnotations") pub share_annotations: bool = false,
+    @std.Json(rename: "viewOtherAnnotations", alias: "ViewOtherAnnotations") pub view_other_annotations: bool = false,
+    @std.Json(rename: "socialLibraries", alias: "SocialLibraries", default: true) pub social_libraries: Vec<i64>,
+    @std.Json(rename: "socialMaxAgeRating", alias: "SocialMaxAgeRating") pub social_max_age_rating: i64 = -1,
+    @std.Json(rename: "socialIncludeUnknowns", alias: "SocialIncludeUnknowns") pub social_include_unknowns: bool = true,
+    @std.Json(rename: "shareProfile", alias: "ShareProfile") pub share_profile: bool = false,
+}
+
+@derive(std.Json)
+pub struct OpdsPreferences {
+    @std.Json(rename: "embedProgressIndicator", alias: "EmbedProgressIndicator") pub embed_progress_indicator: bool = true,
+    @std.Json(rename: "includeContinueFrom", alias: "IncludeContinueFrom") pub include_continue_from: bool = true,
+}
+
+@derive(std.Json)
+pub struct KoboSyncPreferences {
+    @std.Json(rename: "syncItemLimit", alias: "SyncItemLimit") pub sync_item_limit: i64 = 100,
+    @std.Json(rename: "forwardToKoboStore", alias: "ForwardToKoboStore") pub forward_to_kobo_store: bool = true,
+    @std.Json(rename: "createOnDeckCollection", alias: "CreateOnDeckCollection") pub create_on_deck_collection: bool = true,
+    @std.Json(rename: "librarySyncEnabled", alias: "LibrarySyncEnabled") pub library_sync_enabled: bool = false,
+    @std.Json(rename: "syncLibraries", alias: "SyncLibraries", default: true) pub sync_libraries: Vec<i64>,
+    @std.Json(rename: "readingListSyncEnabled", alias: "ReadingListSyncEnabled") pub reading_list_sync_enabled: bool = false,
+    @std.Json(rename: "syncReadingLists", alias: "SyncReadingLists", default: true) pub sync_reading_lists: Vec<i64>,
+    @std.Json(rename: "collectionSyncEnabled", alias: "CollectionSyncEnabled") pub collection_sync_enabled: bool = false,
+    @std.Json(rename: "syncCollections", alias: "SyncCollections", default: true) pub sync_collections: Vec<i64>,
+    @std.Json(rename: "managedCollection", alias: "ManagedCollection") pub managed_collection: i64 = 0,
+    /// The original computes it, so what is stored does not count.
+    @std.Json(rename: "hasManagedCollection", alias: "HasManagedCollection") pub has_managed_collection: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Theme {
+    pub id: i64,
+    pub name: str,
+    pub normalized_name: str,
+    pub file_name: str,
+    pub is_default: bool,
+    pub provider: i64,
+    pub preview_urls: Vec<str>,
+    pub description: Option<str>,
+    pub author: Option<str>,
+    pub compatible_version: Option<str>,
+    pub selector: str,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Preferences {
+    pub theme: Option<Theme>,
+    pub global_page_layout_mode: i64,
+    pub blur_unread_summaries: bool,
+    pub prompt_for_download_size: bool,
+    pub no_transitions: bool,
+    pub collapse_series_relationships: bool,
+    pub locale: Option<str>,
+    pub color_scape_enabled: bool,
+    pub data_saver: bool,
+    pub prompt_for_rereads_after: i64,
+    pub on_deck_progress_days: i64,
+    pub on_deck_update_days: i64,
+    pub custom_key_binds: Map<str, Vec<KeyBind>>,
+    pub ani_list_scrobbling_enabled: bool,
+    pub want_to_read_sync: bool,
+    pub book_reader_highlight_slots: Vec<HighlightSlot>,
+    pub social_preferences: SocialPreferences,
+    pub opds_preferences: OpdsPreferences,
+    pub kobo_sync_preferences: KoboSyncPreferences,
+}
+
+@derive(sql.Row)
+priv struct PreferencesRow {
+    theme_id: i64,
+    global_page_layout_mode: i64,
+    blur_unread_summaries: bool,
+    prompt_for_download_size: bool,
+    no_transitions: bool,
+    collapse_series_relationships: bool,
+    locale: Option<str>,
+    color_scape_enabled: bool,
+    data_saver: bool,
+    prompt_for_rereads_after: i64,
+    on_deck_progress_days: i64,
+    on_deck_update_days: i64,
+    custom_key_binds: str,
+    ani_list_scrobbling_enabled: bool,
+    want_to_read_sync: bool,
+    book_reader_highlight_slots: str,
+    social_preferences: str,
+    opds_preferences: str,
+    kobo_sync_preferences: str,
+}
+
+@derive(sql.Row)
+priv struct ThemeRow {
+    id: i64,
+    name: str,
+    normalized_name: str,
+    file_name: str,
+    is_default: bool,
+    provider: i64,
+    preview_urls: str,
+    description: Option<str>,
+    author: Option<str>,
+    compatible_version: Option<str>,
+}
+
+/// `None` for a user without a preferences row.
+pub fn preferences_of(user_id: i64) -> Option<Preferences> needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let found = sql"""
+        SELECT ThemeId AS theme_id, GlobalPageLayoutMode AS global_page_layout_mode, BlurUnreadSummaries AS blur_unread_summaries,
+            PromptForDownloadSize AS prompt_for_download_size, NoTransitions AS no_transitions,
+            CollapseSeriesRelationships AS collapse_series_relationships, Locale AS locale, ColorScapeEnabled AS color_scape_enabled,
+            DataSaver AS data_saver, PromptForRereadsAfter AS prompt_for_rereads_after, OnDeckProgressDays AS on_deck_progress_days,
+            OnDeckUpdateDays AS on_deck_update_days, CustomKeyBinds AS custom_key_binds,
+            AniListScrobblingEnabled AS ani_list_scrobbling_enabled, WantToReadSync AS want_to_read_sync,
+            BookReaderHighlightSlots AS book_reader_highlight_slots, SocialPreferences AS social_preferences,
+            OpdsPreferences AS opds_preferences, KoboSyncPreferences AS kobo_sync_preferences
+        FROM AppUserPreferences WHERE AppUserId = $user_id ORDER BY Id LIMIT 1
+        """.query_opt<PreferencesRow>()?
+    let .Some(row) = found else { return .None }
+    let slots: Vec<HighlightSlot> = std.json.decode(row.book_reader_highlight_slots)?
+    for i in 0..slots.len() {
+        slots[i].color.a = number_text(slots[i].color.a)?
+    }
+    let kobo: KoboSyncPreferences = std.json.decode(row.kobo_sync_preferences)?
+    kobo.has_managed_collection = kobo.managed_collection > 0
+    .Some(Preferences {
+        theme: theme_or_default(row.theme_id)?,
+        global_page_layout_mode: row.global_page_layout_mode,
+        blur_unread_summaries: row.blur_unread_summaries,
+        prompt_for_download_size: row.prompt_for_download_size,
+        no_transitions: row.no_transitions,
+        collapse_series_relationships: row.collapse_series_relationships,
+        locale: row.locale.clone(),
+        color_scape_enabled: row.color_scape_enabled,
+        data_saver: row.data_saver,
+        prompt_for_rereads_after: row.prompt_for_rereads_after,
+        on_deck_progress_days: row.on_deck_progress_days,
+        on_deck_update_days: row.on_deck_update_days,
+        custom_key_binds: std.json.decode(row.custom_key_binds)?,
+        ani_list_scrobbling_enabled: row.ani_list_scrobbling_enabled,
+        want_to_read_sync: row.want_to_read_sync,
+        book_reader_highlight_slots: move slots,
+        social_preferences: std.json.decode(row.social_preferences)?,
+        opds_preferences: std.json.decode(row.opds_preferences)?,
+        kobo_sync_preferences: move kobo,
+    })
+}
+
+/// A JSON number as .NET writes a `float`: shortest form, no `.0`.
+priv fn number_text(raw: str) -> str fails { std.json.Bad } {
+    let value: f32 = std.json.decode(raw)?
+    let text = "$value"
+    if text.ends_with(".0") { return text[0..text.len() - 2].clone() }
+    text
+}
+
+/// The chosen theme, or the default one when it has been removed.
+priv fn theme_or_default(id: i64) -> Option<Theme> needs { sql.Db } fails { sql.Error } {
+    let found = sql"""
+        SELECT Id AS id, Name AS name, NormalizedName AS normalized_name, FileName AS file_name, IsDefault AS is_default,
+            Provider AS provider, COALESCE(PreviewUrls, '') AS preview_urls, Description AS description, Author AS author,
+            CompatibleVersion AS compatible_version
+        FROM SiteTheme WHERE Id = $id OR IsDefault = 1 ORDER BY Id <> $id, Id LIMIT 1
+        """.query_opt<ThemeRow>()?
+    let .Some(row) = found else { return .None }
+    let previews: Vec<str> = []
+    for url in row.preview_urls.split("|") { previews.push(url.trim()) }
+    .Some(Theme {
+        id: row.id,
+        name: row.name.clone(),
+        normalized_name: row.normalized_name.clone(),
+        file_name: row.file_name.clone(),
+        is_default: row.is_default,
+        provider: row.provider,
+        preview_urls: move previews,
+        description: row.description.clone(),
+        author: row.author.clone(),
+        compatible_version: row.compatible_version.clone(),
+        selector: "bg-${row.name.lower()}",
+    })
+}

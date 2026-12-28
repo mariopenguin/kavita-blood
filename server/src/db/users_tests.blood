@@ -32,7 +32,7 @@ test "a user is found by name or e-mail whatever their case, and by id" {
             assert found.email_confirmed && found.lockout_enabled && found.lockout_end == .None
             assert found.access_failed_count == 2 && found.row_version == 7
             assert found.age_restriction == -1 && !found.age_restriction_include_unknowns
-            assert found.identity_provider == 0 && found.oidc_id == .None && found.cover_image == .None
+            assert found.identity_provider == 0 && found.oidc_id == .None && found.cover_image_file_id == .None
             assert found.created == "2026-01-02 03:04:05" && found.created_utc == "2026-01-02 02:04:05"
 
             let .Some(by_email) = user_by_email("JOSÉ@Ñandú.COM")? else {

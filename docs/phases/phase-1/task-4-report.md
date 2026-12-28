@@ -28,3 +28,20 @@
   every table with a `UserId`/`AppUserId` column. Result: equal (7 tables, 17 rows); `AspNetUserTokens` is
   left out until sign-in writes it (4.9). A changed default (rereads 31) was reported.
 - Task 8 can call `rows.py` on any two databases. After 4.5 the script can register here over HTTP instead.
+
+## 4.4 The user's JSON
+- `api/user_dto.blood`: `user_dto(user: UserRow, tokens: Option<Tokens>, form: DateForm) -> UserDto`, to send
+  with `ok_json`. `api/preferences_dto.blood`: `preferences_of(user_id)` and the stored JSON types (task 7).
+- `GET account` passes `.None` tokens; login and refresh pass `.Some`; all use `.Stored`. `register` alone uses
+  `.JustCreated { offset: kavita.db.local_offset(now) }`: `created` gets the offset, the UTC dates `Z`.
+- Evidence: the captured sign-in body is reproduced byte for byte, and the register one's date forms.
+  Scrobble providers are not part of this answer.
+- `UserRow.cover_image` became `cover_image_file_id`, which is what `hasCoverImage` means.
+- Differences from the original: a user with no `opds` key gets `"apiKey":null` (the original throws); damaged
+  preference JSON is an error for the route to turn into its 500.
+
+## More Blood quirks
+- `@std.Json(rename: "a", alias: "A")` reads either name and writes the first; field defaults apply to
+  missing names. `raw: true` keeps a number's text. An `f32` 1.0 is written `1.0`.
+- `.Some(x)` inside a tuple in a `match` arm has no expected type; `Option.map` closures take `{ move v => .. }`.
+- `format_civil` has no `%z`; use `std.sys.Clock.zone_offset`.
