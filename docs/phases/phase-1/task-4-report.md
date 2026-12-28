@@ -21,3 +21,10 @@
   the value first.
 - `$$` in a string literal is one `$`.
 - A test cannot call `panic`; `try f()` with two failure types needs `let x: Option<T> = try f()`.
+
+## 4.3 Rows compared with the original
+- `tools/compare/first-user.sh [PORT]` registers in the original, writes the same user here (the env-gated test
+  in `db/first_user_tests.blood`) and runs `tools/compare/rows.py ORIGINAL.db OURS.db` over `AspNetUsers` and
+  every table with a `UserId`/`AppUserId` column. Result: equal (7 tables, 17 rows); `AspNetUserTokens` is
+  left out until sign-in writes it (4.9). A changed default (rereads 31) was reported.
+- Task 8 can call `rows.py` on any two databases. After 4.5 the script can register here over HTTP instead.

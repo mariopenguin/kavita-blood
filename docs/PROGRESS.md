@@ -57,7 +57,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 **4. Registro y login**
 - [x] 4.1 Leer usuarios y roles de la base de datos
 - [x] 4.2 Crear un usuario con todas sus filas por defecto
-- [ ] 4.3 Comparar esas filas con las que crea el original
+- [x] 4.3 Comparar esas filas con las que crea el original
 - [ ] 4.4 JSON del usuario
 - [ ] 4.5 `admin/exists` y `register`, también con dos registros a la vez
 - [ ] 4.6 `login`: correcto, incorrecto y usuario inexistente
