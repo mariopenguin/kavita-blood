@@ -10,6 +10,8 @@ test "writes the first user for the comparison" {
                 let hash = kavita.auth.hash_password("Passw0rd!")?
                 let _ = create_user("Root.User", "josé.straße.ǆ.ı@ñandú.com", hash, roles)?
             }
+        } else {
+            assert std.sys.Env.var("KAVITA_COMPARE_DIR") is .None
         }
     }
 }

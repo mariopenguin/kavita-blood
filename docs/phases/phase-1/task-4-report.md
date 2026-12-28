@@ -45,3 +45,7 @@
   missing names. `raw: true` keeps a number's text. An `f32` 1.0 is written `1.0`.
 - `.Some(x)` inside a tuple in a `match` arm has no expected type; `Option.map` closures take `{ move v => .. }`.
 - `format_civil` has no `%z`; use `std.sys.Clock.zone_offset`.
+
+## Lint
+`blood lint`: the only new warnings are `unwired_export` for `create_user`, `user_by_*` and `user_dto`,
+which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
