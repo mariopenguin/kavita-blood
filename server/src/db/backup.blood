@@ -29,14 +29,9 @@ priv fn back_up(db: str, backups: str) -> Backup needs { std.sys.Fs, std.sys.Clo
         errdefer discard(copy)
         if copy_unchanged(db, copy)? {
             check(copy)?
-            let earlier = by_age(backups, copy)?
-            if !earlier.is_empty() {
-                let newest = earlier[earlier.len() - 1].clone()
-                // An older backup that cannot be read is no reason not to start, nor to drop the copy.
-                if same_database(copy, newest) ?? false {
-                    discard(copy)
-                    break Backup { path: newest, added: false }
-                }
+            if identical_backup(backups, copy)? is .Some(same) {
+                discard(copy)
+                break Backup { path: same, added: false }
             }
             sync_to_disk(copy, backups)?
             break Backup { path: copy.clone(), added: true }
@@ -45,6 +40,19 @@ priv fn back_up(db: str, backups: str) -> Backup needs { std.sys.Fs, std.sys.Clo
         if attempt >= COPY_TRIES { fail DbRefused.InUse }
         std.sys.Clock.sleep(std.time.millis(COPY_PAUSE_MS))
         continue(attempt + 1)
+    }
+}
+
+/// The newest start-up backup that holds what `copy` holds. All of them are looked at, not only
+/// the newest by name: one made while the clock ran ahead would keep that place for years.
+priv fn identical_backup(backups: str, copy: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let earlier = by_age(backups, copy)?
+    loop (left: u64 = earlier.len()) {
+        if left == 0 { break .None }
+        let other = earlier[left - 1].clone()
+        // One that cannot be read is no reason not to start, nor to drop the copy.
+        if same_database(copy, other) ?? false { break .Some(other) }
+        continue(left - 1)
     }
 }
 
