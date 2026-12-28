@@ -72,6 +72,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.6 `login`: correcto, incorrecto y usuario inexistente
 - [x] 4.7 Bloqueo tras 5 fallos
 - [x] 4.8 Actualizar al entrar las contraseñas con formato antiguo
+- [ ] 4.8b Revisión de 4.6 a 4.8
 - [ ] 4.9 Guardar, usar una sola vez y caducar el token de renovación
 - [ ] 4.10 `refresh-token` y `refresh-account`
 - [ ] 4.11 `GET account`, `roles` y las rutas de solo lectura

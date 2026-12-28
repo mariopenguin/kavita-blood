@@ -89,3 +89,5 @@ Task 4: review of 4.1-4.5 (1e5fb05..d84c355): needs fixes, no Critical, 2 Import
 Ruling: the four differences listed there under "Rulings" stay — no client of Kavita depends on them — costs small text changes if wrong.
 Note: first-user.sh checks nothing in an ordinary test run; Task 8 must run it.
 Plan for main: the fix branch starts from fe59f7a plus notes and holds no unreviewed sign-in code, so main can move to its last own commit once re-reviewed.
+Correction: 4.6 (d15863d) was saved before the fix branch was made, so that branch (from 2e4b7f1) does hold unreviewed sign-in code. The re-review in 4.5e therefore covers 4.6 as well, and main moves after it.
+Task 4: steps 4.5-4.8 done (ee4538e, d15863d, 590ec89, merged up to 7dbf380), 175/175 tests, 77/77 answers equal to the original. Review of 4.6-4.8 running on its own; steps 4.9-4.11 dispatched to a fresh agent in worktree task-4. main moves once that review and the one of the fixes (4.5e) are both clean.
