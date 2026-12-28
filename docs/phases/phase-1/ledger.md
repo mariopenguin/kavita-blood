@@ -110,3 +110,5 @@ Ruling: the plan was wrong. Several sessions per user, each token still single u
 Next, in this order: 4.11c, its check (4.11d), main; then 4.8d, 4.12, 4.13; then Tasks 5, 6 and 7 in parallel.
 State: no agent running, no unsaved work. Worktree task-4 is free.
 User instruction (28 Dec 2026, evening): from 23:00 the night's quota may be used up; after the weekly reset at 9:00 on 29 Dec nothing is spent until the user says so. Written in docs/PROGRESS.md, section "Cuota".
+Night run, 28 Dec 23:08: four agents from 22e7ab7, each in its own worktree: task-4-11c (4.11c), task-4-8d (4.8d), task-5 (5.1-5.4), task-7 (7.1-7.3). Reference ports 5015, 5014, 5016, 5017.
+Ruling: these run at once instead of one after the other, since they share only the route table. main can still move to the one commit of task-4-11c made before its merge: its history holds only reviewed work and itself — costs waiting for the other reviews if wrong.
