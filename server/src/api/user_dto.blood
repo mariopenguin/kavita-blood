@@ -1,0 +1,126 @@
+/// A user as the original describes one to the client: Kavita's `UserDto`.
+namespace kavita.api
+
+/// The key the client uses for feeds, sent apart as `apiKey`.
+priv const OPDS_KEY_NAME: str = "opds"
+
+/// The pair a signed-in client holds.
+pub struct Tokens {
+    pub token: str,
+    pub refresh_token: str,
+}
+
+/// How the dates are written. Read back from the database they carry no zone; the answer to
+/// `register` is made from the objects just saved, which still know theirs.
+pub enum DateForm {
+    Stored,
+    JustCreated { offset: str },
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct AgeRestriction {
+    pub age_rating: i64,
+    pub include_unknowns: bool,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct AuthKey {
+    pub id: i64,
+    pub key: str,
+    pub name: str,
+    pub created_at_utc: str,
+    pub expires_at_utc: Option<str>,
+    pub last_accessed_at_utc: Option<str>,
+    pub provider: i64,
+}
+
+/// The fields are in the order the original sends them.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct UserDto {
+    pub id: i64,
+    pub oidc_id: Option<str>,
+    pub username: str,
+    pub email: Option<str>,
+    pub roles: Vec<str>,
+    pub token: Option<str>,
+    pub refresh_token: Option<str>,
+    pub api_key: Option<str>,
+    pub preferences: Option<Preferences>,
+    pub age_restriction: AgeRestriction,
+    pub kavita_version: str,
+    pub identity_provider: i64,
+    pub created: str,
+    pub created_utc: str,
+    pub auth_keys: Vec<AuthKey>,
+    pub has_cover_image: bool,
+}
+
+pub fn user_dto(user: kavita.db.UserRow, tokens: Option<Tokens>, form: DateForm) -> UserDto needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let (local_zone, utc_zone) = match form {
+        .Stored => ("", ""),
+        .JustCreated { offset } => (offset.clone(), "Z"),
+    }
+    let token: Option<str> = .None
+    let refresh_token: Option<str> = .None
+    if tokens is .Some(pair) {
+        token = .Some(pair.token.clone())
+        refresh_token = .Some(pair.refresh_token.clone())
+    }
+    let keys = auth_keys_of(user.id, utc_zone)?
+    let api_key: Option<str> = .None
+    for key in keys {
+        if key.name == OPDS_KEY_NAME && api_key is .None { api_key = .Some(key.key.clone()) }
+    }
+    UserDto {
+        id: user.id,
+        oidc_id: user.oidc_id.clone(),
+        username: user.user_name.clone(),
+        email: user.email.clone(),
+        roles: kavita.db.roles_of(user.id)?,
+        token,
+        refresh_token,
+        api_key,
+        preferences: preferences_of(user.id)?,
+        age_restriction: AgeRestriction { age_rating: user.age_restriction, include_unknowns: user.age_restriction_include_unknowns },
+        kavita_version: kavita.db.KAVITA_VERSION,
+        identity_provider: user.identity_provider,
+        created: "${kavita.db.iso(user.created)}$local_zone",
+        created_utc: "${kavita.db.iso(user.created_utc)}$utc_zone",
+        auth_keys: move keys,
+        has_cover_image: user.cover_image_file_id is .Some(_),
+    }
+}
+
+@derive(sql.Row)
+priv struct AuthKeyRow {
+    id: i64,
+    key: str,
+    name: str,
+    created_at_utc: str,
+    expires_at_utc: Option<str>,
+    last_accessed_at_utc: Option<str>,
+    provider: i64,
+}
+
+priv fn auth_keys_of(user_id: i64, zone: str) -> Vec<AuthKey> needs { sql.Db } fails { sql.Error } {
+    let keys: Vec<AuthKey> = []
+    for row in sql"""
+        SELECT Id AS id, "Key" AS key, Name AS name, CreatedAtUtc AS created_at_utc, ExpiresAtUtc AS expires_at_utc,
+            LastAccessedAtUtc AS last_accessed_at_utc, Provider AS provider
+        FROM AppUserAuthKey WHERE AppUserId = $user_id ORDER BY Id
+        """.query_as<AuthKeyRow>()? {
+        keys.push(AuthKey {
+            id: row.id,
+            key: row.key.clone(),
+            name: row.name.clone(),
+            created_at_utc: "${kavita.db.iso(row.created_at_utc)}$zone",
+            expires_at_utc: row.expires_at_utc.clone().map({ move at => "${kavita.db.iso(at)}$zone" }),
+            last_accessed_at_utc: row.last_accessed_at_utc.clone().map({ move at => "${kavita.db.iso(at)}$zone" }),
+            provider: row.provider,
+        })
+    }
+    keys
+}

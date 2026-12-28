@@ -19,7 +19,7 @@ pub struct UserRow {
     pub age_restriction_include_unknowns: bool,
     pub identity_provider: i64,
     pub oidc_id: Option<str>,
-    pub cover_image: Option<str>,
+    pub cover_image_file_id: Option<i64>,
     pub created: str,
     pub created_utc: str,
 }
@@ -30,7 +30,7 @@ priv const SELECT_USER: str = """
         EmailConfirmed AS email_confirmed, LockoutEnabled AS lockout_enabled, LockoutEnd AS lockout_end,
         AccessFailedCount AS access_failed_count, AgeRestriction AS age_restriction,
         AgeRestrictionIncludeUnknowns AS age_restriction_include_unknowns, IdentityProvider AS identity_provider,
-        OidcId AS oidc_id, CoverImage AS cover_image, Created AS created, CreatedUtc AS created_utc
+        OidcId AS oidc_id, CoverImageFileId AS cover_image_file_id, Created AS created, CreatedUtc AS created_utc
     FROM AspNetUsers
     """
 

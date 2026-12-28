@@ -1,0 +1,120 @@
+namespace kavita.api
+
+/// What the original answered to the first admin signing in, its two tokens replaced.
+priv const CAPTURED: str = r#"{"id":1,"oidcId":null,"username":"admin","email":"admin","roles":["Admin","Login"],"token":"TOKEN","refreshToken":"REFRESH","apiKey":"mKcSlWmB33tCdHZ0GGYZIDVHeiPH1SSy","preferences":{"theme":{"id":1,"name":"Dark","normalizedName":"dark","fileName":"dark.scss","isDefault":true,"provider":1,"previewUrls":[""],"description":"Default theme shipped with Kavita","author":null,"compatibleVersion":null,"selector":"bg-dark"},"globalPageLayoutMode":0,"blurUnreadSummaries":false,"promptForDownloadSize":true,"noTransitions":false,"collapseSeriesRelationships":false,"locale":"en","colorScapeEnabled":true,"dataSaver":false,"promptForRereadsAfter":30,"onDeckProgressDays":30,"onDeckUpdateDays":7,"customKeyBinds":{},"aniListScrobblingEnabled":false,"wantToReadSync":false,"bookReaderHighlightSlots":[{"id":1,"slotNumber":0,"color":{"r":0,"g":255,"b":255,"a":0.4}},{"id":2,"slotNumber":1,"color":{"r":0,"g":255,"b":0,"a":0.4}},{"id":3,"slotNumber":2,"color":{"r":255,"g":255,"b":0,"a":0.4}},{"id":4,"slotNumber":3,"color":{"r":255,"g":165,"b":0,"a":0.4}},{"id":5,"slotNumber":4,"color":{"r":255,"g":0,"b":255,"a":0.4}}],"socialPreferences":{"shareReviews":false,"shareAnnotations":false,"viewOtherAnnotations":false,"socialLibraries":[],"socialMaxAgeRating":-1,"socialIncludeUnknowns":true,"shareProfile":false},"opdsPreferences":{"embedProgressIndicator":true,"includeContinueFrom":true},"koboSyncPreferences":{"syncItemLimit":100,"forwardToKoboStore":true,"createOnDeckCollection":true,"librarySyncEnabled":false,"syncLibraries":[],"readingListSyncEnabled":false,"syncReadingLists":[],"collectionSyncEnabled":false,"syncCollections":[],"managedCollection":0,"hasManagedCollection":false}},"ageRestriction":{"ageRating":-1,"includeUnknowns":false},"kavitaVersion":"0.9.2.0","identityProvider":0,"created":"2026-12-28T15:43:42.8155891","createdUtc":"2026-12-28T15:43:42.8155924","authKeys":[{"id":1,"key":"mKcSlWmB33tCdHZ0GGYZIDVHeiPH1SSy","name":"opds","createdAtUtc":"2026-12-28T15:43:42.8171246","expiresAtUtc":null,"lastAccessedAtUtc":null,"provider":1},{"id":2,"key":"XdpX5tRxsLlzkeOcCe7ttC1Pz4hd1qVO","name":"image-only","createdAtUtc":"2026-12-28T15:43:42.8172159","expiresAtUtc":null,"lastAccessedAtUtc":null,"provider":1},{"id":3,"key":"UOylCd0q","name":"Kobo Sync","createdAtUtc":"2026-12-28T15:43:42.8172219","expiresAtUtc":null,"lastAccessedAtUtc":null,"provider":0}],"hasCoverImage":false}"#
+
+/// The first admin as the original wrote it on the day of the capture.
+priv fn captured_admin() -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let roles: Vec<str> = ["Admin", "Login"]
+    let id = kavita.db.create_user("admin", "admin", "hash", roles)?
+    let _ = sql"UPDATE AspNetUsers SET Created = '2026-12-28 15:43:42.8155891', CreatedUtc = '2026-12-28 15:43:42.8155924' WHERE Id = $id".exec()?
+    let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = 'mKcSlWmB33tCdHZ0GGYZIDVHeiPH1SSy', CreatedAtUtc = '2026-12-28 15:43:42.8171246' WHERE Id = 1".exec()?
+    let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = 'XdpX5tRxsLlzkeOcCe7ttC1Pz4hd1qVO', CreatedAtUtc = '2026-12-28 15:43:42.8172159' WHERE Id = 2".exec()?
+    let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = 'UOylCd0q', CreatedAtUtc = '2026-12-28 15:43:42.8172219' WHERE Id = 3".exec()?
+    id
+}
+
+priv fn answer(id: i64, tokens: Option<Tokens>, form: DateForm) -> str needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let .Some(user) = kavita.db.user_by_id(id)? else { return "no user" }
+    std.json.encode(user_dto(user, tokens, form)?)
+}
+
+priv fn signed_in() -> Option<Tokens> {
+    .Some(Tokens { token: "TOKEN", refresh_token: "REFRESH" })
+}
+
+test "the answer to signing in is the original's, byte for byte" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dto")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let id = captured_admin()?
+            assert answer(id, signed_in(), .Stored)? == CAPTURED
+            let without = CAPTURED.replace("\"token\":\"TOKEN\",\"refreshToken\":\"REFRESH\"", "\"token\":null,\"refreshToken\":null")
+            assert answer(id, .None, .Stored)? == without
+        }
+    }
+}
+
+// As captured from `register`, whose dates still know their zone.
+test "a user just registered has dates with their zone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dto")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let id = captured_admin()?
+            let want = CAPTURED
+            want = want.replace(r#""created":"2026-12-28T15:43:42.8155891""#, r#""created":"2026-12-28T15:43:42.8155891+01:00""#)
+            want = want.replace(r#""createdUtc":"2026-12-28T15:43:42.8155924""#, r#""createdUtc":"2026-12-28T15:43:42.8155924Z""#)
+            want = want.replace(r#""createdAtUtc":"2026-12-28T15:43:42.8171246""#, r#""createdAtUtc":"2026-12-28T15:43:42.8171246Z""#)
+            want = want.replace(r#""createdAtUtc":"2026-12-28T15:43:42.8172159""#, r#""createdAtUtc":"2026-12-28T15:43:42.8172159Z""#)
+            want = want.replace(r#""createdAtUtc":"2026-12-28T15:43:42.8172219""#, r#""createdAtUtc":"2026-12-28T15:43:42.8172219Z""#)
+            assert answer(id, signed_in(), .JustCreated { offset: "+01:00" })? == want
+        }
+    }
+}
+
+test "what a user has changed comes back in the original's form" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dto")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let id = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+            let _ = sql"INSERT INTO SiteTheme (Id, Name, NormalizedName, FileName, IsDefault, Provider, PreviewUrls, Author, CompatibleVersion, Created, LastModified, CreatedUtc, LastModifiedUtc) VALUES (7, 'My Theme', 'mytheme', 'my.scss', 0, 2, ' a.png | b.png ', 'me', '0.9', 'x', 'x', 'x', 'x')".exec()?
+            let slots = r#"[{"Id":9,"SlotNumber":2,"Color":{"R":1,"G":2,"B":3,"A":1}}]"#
+            let binds = r#"{"OpenSearch":[{"Key":"k","Control":true,"Shift":false,"Meta":false,"Alt":true,"ControllerSequence":["A"]}],"NavigateToSettings":[{"Key":"s"}]}"#
+            // Unknown properties are dropped and missing ones take the original's default.
+            let kobo = r#"{"SyncItemLimit":25,"SyncLibraries":[3,4],"ManagedCollection":8,"HasManagedCollection":false,"Gone":1}"#
+            let opds = r#"{"IncludeContinueFrom":false}"#
+            let social = r#"{"ShareReviews":true,"SocialLibraries":[2],"SocialMaxAgeRating":10}"#
+            let _ = sql"UPDATE AppUserPreferences SET ThemeId = 7, BookReaderHighlightSlots = $slots, CustomKeyBinds = $binds, KoboSyncPreferences = $kobo, OpdsPreferences = $opds, SocialPreferences = $social, Locale = 'es' WHERE AppUserId = $id".exec()?
+            let _ = sql"INSERT INTO ImageFile (Id, Kind, FileName, Origin, Created, LastModified, CreatedUtc, LastModifiedUtc) VALUES (1, 0, 'c.png', 0, 'x', 'x', 'x', 'x')".exec()?
+            let _ = sql"UPDATE AspNetUsers SET CoverImageFileId = 1, Email = NULL, OidcId = 'sub', AgeRestriction = 8, AgeRestrictionIncludeUnknowns = 1 WHERE Id = $id".exec()?
+            let _ = sql"UPDATE AppUserAuthKey SET ExpiresAtUtc = '2027-01-02 03:04:05', LastAccessedAtUtc = '2027-01-01 00:00:00.5' WHERE Name = 'opds'".exec()?
+            let got = answer(id, .None, .Stored)?
+            for part in [
+                r#""oidcId":"sub""#,
+                r#""email":null"#,
+                r#""theme":{"id":7,"name":"My Theme","normalizedName":"mytheme","fileName":"my.scss","isDefault":false,"provider":2,"previewUrls":["a.png","b.png"],"description":null,"author":"me","compatibleVersion":"0.9","selector":"bg-my theme"}"#,
+                r#""locale":"es""#,
+                r#""customKeyBinds":{"OpenSearch":[{"key":"k","control":true,"shift":false,"meta":false,"alt":true,"controllerSequence":["A"]}],"NavigateToSettings":[{"key":"s","control":false,"shift":false,"meta":false,"alt":false,"controllerSequence":null}]}"#,
+                r#""bookReaderHighlightSlots":[{"id":9,"slotNumber":2,"color":{"r":1,"g":2,"b":3,"a":1}}]"#,
+                r#""socialPreferences":{"shareReviews":true,"shareAnnotations":false,"viewOtherAnnotations":false,"socialLibraries":[2],"socialMaxAgeRating":10,"socialIncludeUnknowns":true,"shareProfile":false}"#,
+                r#""opdsPreferences":{"embedProgressIndicator":true,"includeContinueFrom":false}"#,
+                r#""koboSyncPreferences":{"syncItemLimit":25,"forwardToKoboStore":true,"createOnDeckCollection":true,"librarySyncEnabled":false,"syncLibraries":[3,4],"readingListSyncEnabled":false,"syncReadingLists":[],"collectionSyncEnabled":false,"syncCollections":[],"managedCollection":8,"hasManagedCollection":true}"#,
+                r#""ageRestriction":{"ageRating":8,"includeUnknowns":true}"#,
+                r#""expiresAtUtc":"2027-01-02T03:04:05","lastAccessedAtUtc":"2027-01-01T00:00:00.5""#,
+                r#""hasCoverImage":true}"#,
+            ] {
+                assert got.contains(part)
+            }
+        }
+    }
+}
+
+test "a damaged preference is an error, and no preferences or keys are not" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("dto")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let id = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+            let _ = sql"UPDATE AppUserPreferences SET OpdsPreferences = 'not json' WHERE AppUserId = $id".exec()?
+            let damaged: Option<str> = try answer(id, .None, .Stored)
+            assert damaged is .None
+            let _ = sql"DELETE FROM AppUserPreferences WHERE AppUserId = $id".exec()?
+            let _ = sql"DELETE FROM AppUserAuthKey WHERE AppUserId = $id".exec()?
+            let bare = answer(id, .None, .Stored)?
+            assert bare.contains(r#""apiKey":null,"preferences":null,"#) && bare.contains(r#""authKeys":[],"#)
+        }
+    }
+}

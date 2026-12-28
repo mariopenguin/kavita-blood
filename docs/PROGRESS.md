@@ -58,7 +58,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.1 Leer usuarios y roles de la base de datos
 - [x] 4.2 Crear un usuario con todas sus filas por defecto
 - [x] 4.3 Comparar esas filas con las que crea el original
-- [ ] 4.4 JSON del usuario
+- [x] 4.4 JSON del usuario
 - [ ] 4.5 `admin/exists` y `register`, también con dos registros a la vez
 - [ ] 4.6 `login`: correcto, incorrecto y usuario inexistente
 - [ ] 4.7 Bloqueo tras 5 fallos
