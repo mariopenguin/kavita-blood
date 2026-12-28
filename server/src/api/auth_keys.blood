@@ -1,0 +1,148 @@
+/// A user's API keys, and the feed addresses made of them. Every route here reads and writes
+/// only the caller's own keys; another user's id is answered as one that does not exist.
+namespace kavita.api
+
+/// The route parameter that names a key.
+priv const KEY_PARAM: str = "authKeyId"
+
+/// `GET /api/account/auth-keys`.
+pub fn auth_keys_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    ok_json(auth_keys_of(user_id, "")?)
+}
+
+/// `GET /api/account/opds-url`.
+pub fn opds_url_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    feed_url(req, user_id, "api/opds/")?
+}
+
+/// `GET /api/account/kobo-sync-url`.
+pub fn kobo_url_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    feed_url(req, user_id, "Kobo/")?
+}
+
+priv fn feed_url(req: http.Request, user_id: i64, feed: str) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let (id, refusal) = query_key_id(req)
+    if refusal is .Some(message) { return validation([(KEY_PARAM.clone(), message.clone())]) }
+    let found = sql"SELECT \"Key\" FROM AppUserAuthKey WHERE Id = $id AND AppUserId = $user_id".scalar_opt<str>()?
+    let .Some(key) = found else { return not_found() }
+    text(200, "${instance_url(req)?}$feed$key")
+}
+
+/// The key id of the query, 0 when it names none, and what model binding says about a value
+/// that is no number. The first parameter of that name counts, in any casing.
+priv fn query_key_id(req: http.Request) -> (i64, Option<str>) {
+    let query: str = std.bytes.to_str(req.query()) ?? ""
+    for pair in http.Form.parse(query) {
+        if !pair.0.eq_ignore_ascii_case(KEY_PARAM) { continue }
+        let value = pair.1.clone()
+        if int32_of(value) is .Some(id) { return (id, .None) }
+        let reason = if trimmed(value).is_empty() { "is invalid" } else { "is not valid" }
+        return (0, .Some("The value '$value' $reason."))
+    }
+    (0, .None)
+}
+
+/// `text` without the white space around it, as .NET judges white space.
+priv fn trimmed(text: str) -> str {
+    let out = ""
+    let held = ""
+    for c in text.chars() {
+        if std.text.is_whitespace(c) {
+            if !out.is_empty() { std.text.push_char(mut held, c) }
+        } else {
+            out.push(held)
+            held = ""
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// An `int` as .NET's type converter reads one from a query: a decimal with an optional sign,
+/// or hexadecimal after `0x` or `#`; white space around it and NULs after it are passed over.
+priv fn int32_of(text: str) -> Option<i64> {
+    let digits = trimmed(text)
+    let end = loop (end: u64 = digits.len()) {
+        if end == 0 || digits.byte(end - 1) != 0 { break end }
+        continue(end - 1)
+    }
+    let radix: i64 = 10
+    let from: u64 = 0
+    let negative = false
+    if end > 1 && digits.byte(0) == '#' {
+        radix = 16
+        from = 1
+    } else if end > 2 && digits.byte(0) == '0' && (digits.byte(1) == 'x' || digits.byte(1) == 'X') {
+        radix = 16
+        from = 2
+    } else if end > 0 && (digits.byte(0) == '+' || digits.byte(0) == '-') {
+        negative = digits.byte(0) == '-'
+        from = 1
+    }
+    if from >= end { return .None }
+    // Hexadecimal gives the 32 bits of the number, a decimal its size.
+    let limit: i64 = if radix == 16 { 4_294_967_295 } else if negative { 2_147_483_648 } else { 2_147_483_647 }
+    let value: i64 = 0
+    for i in from..end {
+        let .Some(digit) = digit_value(digits.byte(i)) else { return .None }
+        if digit >= radix { return .None }
+        value = value * radix + digit
+        if value > limit { return .None }
+    }
+    if radix == 16 && value > 2_147_483_647 { return .Some(value - 4_294_967_296) }
+    .Some(if negative { 0 - value } else { value })
+}
+
+priv fn digit_value(b: u8) -> Option<i64> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_i64()) }
+    if b >= 'a' && b <= 'f' { return .Some((b - 'a').to_i64() + 10) }
+    if b >= 'A' && b <= 'F' { return .Some((b - 'A').to_i64() + 10) }
+    .None
+}
+
+/// The address the client reaches this server by, ending in `/`: the host name the settings
+/// give, or else what the request was sent to, followed by the base URL.
+priv fn instance_url(req: http.Request) -> str needs { sql.Db } fails { sql.Error } {
+    let host_name = setting_text(20)?
+    let origin = if host_name.is_empty() {
+        // What a reverse proxy says about the request it was sent. The original believes these
+        // from a proxy it knows; the HTTP package does not say who is connected.
+        let scheme = forwarded(req, "X-Forwarded-Proto", "+-.") ?? "http"
+        let host = forwarded(req, "X-Forwarded-Host", ".-_:[]") ?? req.header("Host") ?? ""
+        "$scheme://$host"
+    } else {
+        without_end_slashes(host_name)
+    }
+    let base = without_end_slashes(setting_text(9)?)
+    "$origin$base/"
+}
+
+priv fn setting_text(key: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(Value, '') FROM ServerSetting WHERE Key = $key".scalar_opt<str>()? ?? ""
+}
+
+priv fn without_end_slashes(text: str) -> str {
+    let end = loop (end: u64 = text.len()) {
+        if end == 0 || text.byte(end - 1) != '/' { break end }
+        continue(end - 1)
+    }
+    // The byte before the cut is not inside a character, being followed by a slash.
+    text[0..end].clone()
+}
+
+/// The last entry of a forwarding header, when it is made of ASCII letters, digits and
+/// `punctuation` only.
+priv fn forwarded(req: http.Request, name: str, punctuation: str) -> Option<str> {
+    let last = ""
+    for part in header_values(req, name).split(",") {
+        let entry = part.trim()
+        if !entry.is_empty() { last = entry.clone() }
+    }
+    if last.is_empty() { return .None }
+    for i in 0..last.len() {
+        let b = last.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !plain && !punctuation.contains(last[i..i + 1]) { return .None }
+    }
+    .Some(last)
+}
