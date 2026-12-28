@@ -1,0 +1,58 @@
+# SDD ledger — plan: docs/phases/phase-1/plan.md
+
+Preflight:
+| Pair / task | Shared | Finding |
+|---|---|---|
+| 1-3 | main.blood | 1 adds config+db start-up, 3 moves routes out; sequential, no conflict |
+| 1-2 | none | clean |
+| 2-3 | Session/read -> identify | names match |
+| 2-4 | hash/verify/issue/refresh | names match |
+| 3-4..7 | answer/caller/routes | names match |
+| 4-6 | users.blood | 6 adds functions only |
+| 5,6 | account routes | disjoint lists |
+| 1 | dump has seed rows vs "generated" | Ruling: only the two history tables come from the dump; other seeds are code — install id and paths must differ per install — cheap to undo |
+| 2 | refresh token format differs from ASP.NET | Ruling: own opaque format; PLAN.md accepts re-login after switching back — costs one login |
+| 8 | touches PLAN.md | clean |
+
+Ruling: the user asked for several agents in parallel when tasks are independent. This replaces the skill's "never parallel implementers". Each parallel task gets its own worktree and local branch; I merge into claude/exciting-allen-vpty7j one at a time after review, and rerun every check after each merge.
+Ruling: Task 3 split into 3a (answers, messages; independent) and 3b (caller, routes; needs 1 and 2).
+Waves: [1, 2, 3a] -> [3b] -> [4] -> [5, 6, 7] -> [8]
+Task 1: in progress, main checkout, base 5021d6c, port 5011
+Task 2: in progress, worktree task-2, base 5021d6c, port 5012
+Task 3a: in progress, worktree task-3a, base 5021d6c, port 5013
+Task 2: reported DONE_WITH_CONCERNS (12614a5). Ruling: accept older ASP.NET Identity v3 hashes (PRF 0 SHA-1, 1 SHA-256) if Blood has the primitives — phase goal is signing in with original accounts, and old accounts keep such hashes — small cost.
+Ruling: unwired_export lint warnings are expected until 3b/4 call the functions; must be gone at the end of Task 4.
+Note for 3b: start-up must refuse a TokenKey under 64 bytes (issue returns "").
+Task 2: fix round 1 dispatched (older hashes). Task 1: told to refuse short TokenKey.
+Task 3a: reported DONE_WITH_CONCERNS (7214f70); review 1 dispatched. Ruling: unknown locale -> English instead of an exception is accepted: safer, and the original only answers 500 there.
+Notes for 3b: no XFO/CSP on bare 401 and 403; invalid token -> WWW-Authenticate: Bearer error="invalid_token"; Api layer needs Random; drop main.plain.
+Task 2: fix round 1 done (f97e699), review 1 dispatched.
+Ruling: rehash on sign-in goes to Task 4 (the original does it: an old-format hash is rewritten as PRF 2 / 100,000 after a correct password).
+Ruling: Identity v2 hashes (marker 0x00) stay refused — Kavita has always run on Identity v3 — costs one password reset if wrong.
+Task 3a: review 1 approved. Lint finding ruled: accepted until 3b/4 wire the functions. Minor test fix sent to implementer. Deferred minors: ModelState keys case-insensitive; U+2028/emoji escaped by ASP.NET but not by us (same JSON value).
+Task 2: review 1 -> needs fixes (2 Important, both plan-mandated interface gaps; 4 Minor). Fix round 2 dispatched.
+Ruling: issue/hash_password declare failures; new read_for_refresh (no lifetime check) and needs_rehash — the original refreshes with an expired token — small cost.
+Notes for Task 4: refresh uses read_for_refresh PLUS a valid stored refresh token, both required, single use; rehash with needs_rehash after a correct password; unknown user and malformed hash must still do one full-cost verify (dummy PRF 2 hash) so the timing is alike.
+Note for Task 5: reject KeyLength outside 8..32 before calling new_api_key.
+Task 3a: complete (commits 5021d6c..58490d5, review clean, minor fixed and checked by controller); waiting to merge after Task 1
+Task 2: fix round 2 done (5902a34), scoped re-review dispatched.
+Task 2: complete (commits 5021d6c..387bfc8, re-review approved, 2 minors fixed by controller with tests); waiting to merge after Task 1. For 4's review: only refresh-token may call read_for_refresh.
+Task 1: reported DONE_WITH_CONCERNS (c4cfde5); review 1 dispatched.
+Merged 2 and 3a on top of 1 (faa8a6f): check ok, 85/85 tests; pushed. Worktrees and branches of 2 and 3a removed.
+Ruling: IpAddresses goes to 3b (it owns main.blood) — the server must be reachable from the local network, as the original is.
+Ruling: 3b starts while Task 1 is under review — 3b only uses load_settings/prepare/stamp; any fix to Task 1 stays inside config.blood and db/ — costs a small merge if wrong.
+Ruling: Task 1 follow-up after review: keep only the newest start-up backups this server made, and resync port/folder settings at start as the original does.
+User instruction: keep going like this, and merge finished work into main as it is completed. Applies to mariopenguin/kavita-blood. Merge to main only what is reviewed and passes check + test; fast-forward, never force; no pull request needed.
+main <- 5021d6c (phase 0 and the phase 1 plan). Next: tasks 1, 2, 3a together once Task 1's review is clean.
+Task 1: review 1 -> needs fixes (4 Important, 8 Minor; no case of a user database changed). Fix round 1 dispatched with task-1-fixes.md, worktree task-1. Deferred minor: OIDC from disk.
+Ruling: keep 10 start-up backups — enough to go back several starts, bounded in size — a constant if wrong.
+Task 3b: reported DONE_WITH_CONCERNS (9a5529b). Review 1 dispatched on that commit; in parallel the implementer adds commit 2 (path matching, error logging), to get a scoped re-review.
+Ruling: paths match without regard to letter case and accept one trailing slash, as ASP.NET does; parameter values keep their case — reading apps call /api/Plugin/... — fixing it later would touch every route.
+Ruling: a failed database call is logged to stderr with route and error kind, never with SQL values, tokens or keys.
+Ruling: error_description is not reproduced — no client of Kavita reads it — one string if wrong.
+Task 3b: commit 2 done (4dec56c), 106/106 tests; added to the running review.
+Ruling: %2F inside a path parameter stays refused (400 by the HTTP package) — no Kavita route needs it — cheap to revisit.
+Notes for later: a route with free text in its path must percent-decode it. Phase 4 (uploads) needs a per-route body limit: the route table must provide it, since the library router no longer knows the route.
+Task 3b: review 1 (both commits) -> needs fixes (3 Important, no bypass found, 8 Minor). Fix round 1 dispatched with task-3b-fixes.md.
+Ruling: LastAccessedAtUtc is written at most once a minute per key, without waiting for a lock — the server is single-threaded and the value is informative — a constant if wrong.
+Ruling: IpAddresses of a wrong type is refused at start-up (added to Task 1's fix round, which owns config.blood).

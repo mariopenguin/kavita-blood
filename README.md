@@ -2,7 +2,7 @@
 
 El servidor de [Kavita](https://github.com/Kareadita/Kavita) reescrito en [Blood](https://github.com/anomalyco/blood). El objetivo es que la web original de Kavita funcione encima sin cambios.
 
-**En desarrollo: todavía no sirve para leer.** El estado y los pasos están en [docs/PLAN.md](docs/PLAN.md).
+**En desarrollo: todavía no sirve para leer.** El plan está en [docs/PLAN.md](docs/PLAN.md) y el progreso en [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Desarrollo
 

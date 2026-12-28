@@ -1,0 +1,97 @@
+# Progreso
+
+Este archivo dice qué está hecho y qué toca. Cualquier sesión nueva puede seguir desde aquí.
+
+## Reglas
+
+- Un paso cabe en unos 10 minutos, deja todas las pruebas en verde y termina con `tools/step.sh`, que comprueba, guarda y sube a GitHub. Si algo se corta, se pierde como mucho un paso.
+- Si un paso crece, se divide aquí antes de seguir.
+- La casilla se marca en el mismo commit que el trabajo.
+- Rama de trabajo: `claude/exciting-allen-vpty7j`. A `main` solo llega lo revisado, con avance simple y sin forzar.
+- Los pasos con la misma letra de grupo pueden ir en paralelo, cada uno en su copia de trabajo.
+- Cada fase empieza escribiendo aquí sus pasos pequeños.
+
+## Cómo reanudar
+
+1. `git clone`, cambiar a la rama de trabajo y ejecutar `sh tools/setup.sh`.
+2. `tools/reference/sources.sh` baja el código de Kavita y de Blood a `.reference/src/`.
+3. `blood check && blood test` debe pasar.
+4. Leer este archivo y `docs/phases/phase-1/ledger.md` (decisiones tomadas). Las reglas técnicas están en `docs/phases/phase-1/plan.md`.
+5. Seguir por el primer paso sin marcar. Si había un agente a medias, se repite ese paso desde el último commit.
+
+## Fase 0. Cimientos: hecha, en `main`
+
+## Fase 1. Base de datos, usuarios y login
+
+**1. Configuración y base de datos**
+- [x] 1.1 Leer y completar `appsettings.json`
+- [x] 1.2 Crear la base de datos y sus datos iniciales
+- [x] 1.3 Abrir una existente, con copia previa
+- [ ] 1.4 Corregir los fallos de la revisión
+- [ ] 1.5 Conservar solo las 10 copias de arranque más recientes
+- [ ] 1.6 Actualizar puerto y carpetas al arrancar
+- [ ] 1.7 Segunda revisión
+
+**2. Contraseñas y sesiones**
+- [x] 2.1 Contraseñas · 2.2 Tokens · 2.3 Formatos antiguos · 2.4 Revisión
+
+**3. Respuestas y permisos**
+- [x] 3.1 Respuestas · 3.2 Mensajes en 43 idiomas · 3.3 Revisión
+- [x] 3.4 Quién llama · 3.5 Tabla de rutas · 3.6 Rutas sin distinguir mayúsculas
+- [x] 3.7 Corregir los fallos de la revisión
+- [ ] 3.8 Segunda revisión
+- [ ] 3.9 Llevar 1, 2 y 3 a `main`
+
+**4. Registro y login**
+- [ ] 4.1 Leer usuarios y roles de la base de datos
+- [ ] 4.2 Crear un usuario con todas sus filas por defecto
+- [ ] 4.3 Comparar esas filas con las que crea el original
+- [ ] 4.4 JSON del usuario
+- [ ] 4.5 `admin/exists` y `register`, también con dos registros a la vez
+- [ ] 4.6 `login`: correcto, incorrecto y usuario inexistente
+- [ ] 4.7 Bloqueo tras 5 fallos
+- [ ] 4.8 Actualizar al entrar las contraseñas con formato antiguo
+- [ ] 4.9 Guardar, usar una sola vez y caducar el token de renovación
+- [ ] 4.10 `refresh-token` y `refresh-account`
+- [ ] 4.11 `GET account`, `roles` y las rutas de solo lectura
+- [ ] 4.12 Comparador con el original (`account.json`)
+- [ ] 4.13 Revisión, correcciones y `main`
+
+**5. Claves API** (grupo A)
+- [ ] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
+- [ ] 5.2 Crear y borrar
+- [ ] 5.3 Renovar una y renovar todas
+- [ ] 5.4 Comparador
+- [ ] 5.5 Revisión, correcciones y `main`
+
+**6. Gestión de usuarios** (grupo A)
+- [ ] 6.1 Listar usuarios y nombres
+- [ ] 6.2 Perfil y consultas de acceso
+- [ ] 6.3 Borrar un usuario
+- [ ] 6.4 Editar roles y bibliotecas
+- [ ] 6.5 Límite de edad
+- [ ] 6.6 Cambiar nombre y correo
+- [ ] 6.7 Cambiar contraseña
+- [ ] 6.8 Invitar y ver el enlace
+- [ ] 6.9 Confirmar invitación y cambio de correo
+- [ ] 6.10 Contraseña olvidada
+- [ ] 6.11 Reenviar confirmación y resto de rutas
+- [ ] 6.12 Un usuario normal recibe un rechazo en cada ruta de administración
+- [ ] 6.13 Comparador
+- [ ] 6.14 Revisión, correcciones y `main`
+
+**7. Preferencias** (grupo A)
+- [ ] 7.1 Leer
+- [ ] 7.2 Guardar, con los límites del original
+- [ ] 7.3 Comparador
+- [ ] 7.4 Revisión, correcciones y `main`
+
+**8. Cierre**
+- [ ] 8.1 Ida y vuelta: crear en Kavita, usar aquí y volver a abrir en Kavita
+- [ ] 8.2 Todos los comparadores de la fase seguidos
+- [ ] 8.3 Revisión del conjunto y `main`
+- [ ] 8.4 Escribir los pasos pequeños de la fase 2
+
+## Fases 2 a 11
+
+Están en [PLAN.md](PLAN.md). Sus pasos pequeños se escriben aquí al empezar cada una.

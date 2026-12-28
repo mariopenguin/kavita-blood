@@ -4,3 +4,5 @@ native/vendor/
 __pycache__/
 # Where a server started from the repository keeps its key and database.
 /config/
+docs/phases/*/*.diff
+docs/phases/*/plan-path
