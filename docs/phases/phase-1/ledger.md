@@ -74,3 +74,5 @@ Task 1: fix round 2 done (9299a66, 02b1744), 143/143 tests; scoped re-review run
 Task 1: re-review 2: the 7 items of round 2 done; 2 new Important in the diff (unreadable older backup refuses the start; kavita.db.new deleted unchecked). Fix round 3/5: task-1-fixes-3.md, step 1.11.
 Ruling: the temporary database gets its own unlikely name instead of kavita.db.new, so that no file of the user's can be taken for ours — costs one rename in the code if wrong.
 Ruling: the future-dated backups minor joins this round, same lines of code.
+Task 4: steps 4.1-4.4 done (3728106, 48313f9, 6882ade, 81d8f73, a1e597a), 148/148 tests; not reviewed yet, the review is step 4.13. Steps 4.5-4.8 dispatched to the same agent.
+For Task 6: the original's invite path looks e-mails up by lower(Email), not NormalizedEmail; check which accounts that makes different.
