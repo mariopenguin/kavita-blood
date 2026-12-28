@@ -326,6 +326,76 @@ test "an older backup that cannot be read does not stop the server" {
     }
 }
 
+/// The backups planted here are another user's: they can be read and nothing else.
+priv layer WriteProtected: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.contains("kavita_2000") && !(how is .Read) { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+/// Makes a database and one backup of it as it is, under a name `WriteProtected` refuses.
+priv fn with_older_backup(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    write_settings(dir, "5000", "", "75")?
+    assert started(dir) == "ok"
+    assert started(dir) == "ok"
+    let backups = std.path.join(dir, "backups")
+    let older = std.path.join(backups, "kavita_20000101_000000.db")
+    std.sys.Fs.rename(std.path.join(backups, names(backups)?[0]), older)?
+    older
+}
+
+test "a write-protected older backup that holds the same does not stop the server" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let older = with_older_backup(dir)?
+        provide { WriteProtected } {
+            for _ in 0..3u64 { assert started(dir) == "ok" }
+        }
+        // The copies that only repeated it are gone, side files and all.
+        let left = names(std.path.join(dir, "backups"))?
+        assert left.len() == 1 && std.sys.Fs.exists(older)?
+    }
+}
+
+test "a start leaves an identical older backup and the files beside it as they were" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let older = with_older_backup(dir)?
+        std.sys.write_text("$older-shm", "planted")?
+        let before = read(older)?
+        let listed = names(std.path.join(dir, "backups"))?
+        assert started(dir) == "ok"
+        assert names(std.path.join(dir, "backups"))? == listed
+        assert read(older)? == before
+        assert std.sys.Fs.read_text("$older-shm")? == "planted"
+    }
+}
+
+test "a resync keeps the write-protected backup of what was there before" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let older = with_older_backup(dir)?
+        let before = read(older)?
+        write_settings(dir, "6000", "", "75")?
+        provide { WriteProtected } {
+            assert started(dir) == "ok"
+        }
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            assert sql"SELECT Value FROM ServerSetting WHERE Key = 4".scalar<str>()? == "6000"
+        }
+        assert read(older)? == before
+        assert names(std.path.join(dir, "backups"))?.len() == 1
+    }
+}
+
 test "a backup dated in the future does not push the older ones out" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("db")?

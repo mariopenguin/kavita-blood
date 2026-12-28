@@ -13,16 +13,19 @@ priv const KEPT_BACKUPS: u64 = 10
 /// The log's header carries its salts, which change whenever the log starts over.
 priv const WAL_HEADER_BYTES: u64 = 32
 
-/// Where the backup of the database as it now is can be found, and whether this start made it.
+/// Where the backup of the database as it now is can be found, the copy this start made, and
+/// whether that copy is the backup.
 priv struct Backup {
     path: str,
+    copy: str,
     added: bool,
 }
 
 /// Copies `db` and its log or journal to a new name and accepts the copy, or fails and leaves
 /// no copy behind. The copy is what is judged, so `db` itself is never written. A copy that only
-/// repeats the newest backup is dropped: a server restarted in a loop must not fill the folder
-/// with one state and push the older ones out.
+/// repeats an older backup is not added: a server restarted in a loop must not fill the folder
+/// with one state and push the older ones out. It stays for the caller to read, since the older
+/// one may not be ours to open for writing, and to drop with `discard_repeat`.
 priv fn back_up(db: str, backups: str) -> Backup needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
     loop (attempt: u64 = 1) {
         let copy = unused_name(backups)?
@@ -30,17 +33,20 @@ priv fn back_up(db: str, backups: str) -> Backup needs { std.sys.Fs, std.sys.Clo
         if copy_unchanged(db, copy)? {
             check(copy)?
             if identical_backup(backups, copy)? is .Some(same) {
-                discard(copy)
-                break Backup { path: same, added: false }
+                break Backup { path: same, copy: copy.clone(), added: false }
             }
             sync_to_disk(copy, backups)?
-            break Backup { path: copy.clone(), added: true }
+            break Backup { path: copy.clone(), copy: copy.clone(), added: true }
         }
         discard(copy)
         if attempt >= COPY_TRIES { fail DbRefused.InUse }
         std.sys.Clock.sleep(std.time.millis(COPY_PAUSE_MS))
         continue(attempt + 1)
     }
+}
+
+priv fn discard_repeat(backup: Backup) needs { std.sys.Fs } {
+    if !backup.added { discard(backup.copy) }
 }
 
 /// The newest start-up backup that holds what `copy` holds. All of them are looked at, not only
