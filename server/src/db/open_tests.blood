@@ -234,7 +234,7 @@ test "a half-made database from an interrupted start is made again" {
         let t = std.r#test.TempDir.with_prefix("db")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        std.sys.write_text(std.path.join(dir, "kavita.db.new"), "half")?
+        std.sys.write_text(std.path.join(dir, ".kavita-blood-starting.db"), "half")?
         prepare(dir)?
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
             assert count("ServerSetting")? == 43
@@ -497,15 +497,47 @@ test "the second name a crash left on a new database is removed, but only under 
         defer std.r#test.TempDir.close_quiet(move t)
         prepare(dir)?
         let db = std.path.join(dir, "kavita.db")
+        let starting = std.path.join(dir, ".kavita-blood-starting.db")
         // What a crash between the hard link and the removal of the first name leaves.
-        std.sys.Fs.link_os(std.path.OsPath.from_str(db), std.path.OsPath.from_str("$db.new"))?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(db), std.path.OsPath.from_str(starting))?
         let held = std.sys.Fs.lock_path(db)?
         let got = try prepare_within(dir, NO_WAIT_MS)
         std.sys.Fs.Lock.release(move held)
         assert got is .Err(DbRefused.InUse)
-        assert std.sys.Fs.exists("$db.new")?
+        assert std.sys.Fs.exists(starting)?
         prepare(dir)?
-        assert !std.sys.Fs.exists("$db.new")?
+        assert !std.sys.Fs.exists(starting)?
         assert std.sys.Fs.exists(db)?
+    }
+}
+
+test "a file called kavita.db.new is never touched, with a database beside it or without" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let db = std.path.join(dir, "kavita.db")
+        let theirs = "$db.new"
+        // Somebody's own healthy copy, waiting to take the place of a damaged database.
+        std.sys.write_text(theirs, "a copy of mine")?
+        prepare(dir)?
+        assert std.sys.Fs.read_text(theirs)? == "a copy of mine"
+        std.sys.write_text(db, "damaged")?
+        assert refusal(dir) == "damaged"
+        assert std.sys.Fs.read_text(theirs)? == "a copy of mine"
+        assert std.sys.Fs.read_text(db)? == "damaged"
+    }
+}
+
+test "a temporary file that is not the database's second name stays beside it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        let other = std.path.join(dir, ".kavita-blood-starting.db")
+        std.sys.write_text(other, "not the same file")?
+        prepare(dir)?
+        assert std.sys.Fs.read_text(other)? == "not the same file"
     }
 }

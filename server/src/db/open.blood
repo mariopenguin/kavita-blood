@@ -3,6 +3,10 @@ namespace kavita.db
 
 priv const DB_FILE: str = "kavita.db"
 
+/// What a new database is called until it is whole. Nobody would choose it for a file of theirs,
+/// so whatever has this name is this server's to remove.
+priv const STARTING_FILE: str = ".kavita-blood-starting.db"
+
 /// The migration a v0.9.2 database ends with. Any other one means another schema.
 priv const LAST_MIGRATION: str = "20261206132230_LibraryScanOutcome"
 
@@ -33,8 +37,7 @@ priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sy
         let lock = take_lock(db, wait_ms)?
         defer std.sys.Fs.Lock.release(move lock)
         if std.sys.Fs.exists(db)? {
-            // A crash just after publishing leaves the new file under its first name as well.
-            discard("$db.new")
+            remove_second_name(db, std.path.join(dir, STARTING_FILE))?
             let backup = back_up(db, backups)?
             let settings = settings_in(dir)?
             // Kavita stores its folders as absolute paths.
@@ -55,6 +58,15 @@ priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sy
         std.sys.IoError { kind, .. } => fail refusal_of_io(kind),
         e => fail e,
     }
+}
+
+/// A crash just after publishing leaves the database under its first name as well. Only that is
+/// removed: a file of the same name with anything else in it is left to be looked at.
+priv fn remove_second_name(db: str, starting: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(starting)? { return }
+    let .Some(first) = std.sys.Fs.lstat(starting)?.file_id() else { return }
+    let .Some(named) = std.sys.Fs.lstat(db)?.file_id() else { return }
+    if first == named { std.sys.Fs.remove(starting)? }
 }
 
 /// Read under the lock too: two servers must not each make a `TokenKey`.
@@ -111,7 +123,7 @@ priv fn only_text(found: bsqlite.RowSet) -> str {
 /// Builds the database under another name, so that an interrupted start leaves no `kavita.db`
 /// that would be refused for ever after.
 priv fn create(dir: str, db: str, settings: kavita.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused, std.sys.IoError } {
-    let fresh = "$db.new"
+    let fresh = std.path.join(dir, STARTING_FILE)
     discard(fresh)
     errdefer discard(fresh)
     provide { DiskNotes, DiskWatch } {

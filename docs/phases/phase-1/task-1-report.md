@@ -170,3 +170,10 @@ let port = settings.port
 Any error while comparing counts as "not the same". Red, `blood test server/src/db/startup_tests.blood`:
 `"cannot read or write in ..." != "ok"` (`picked=8 passed=7 failed=1`). Green: `tools/step.sh` ran check and
 the full suite before committing.
+
+### Item 2: kavita.db.new is nobody's temporary file
+
+The server now builds in `.kavita-blood-starting.db`, so `kavita.db.new` is never touched. Beside a
+`kavita.db`, the temporary file is removed only when `file_id` says it is the same file. Red,
+`blood test server/src/db/open_tests.blood`: `picked=21 passed=19 failed=2` (the person's `kavita.db.new`
+was gone, and the leftover under the new name stayed). Green: full suite in `tools/step.sh`.
