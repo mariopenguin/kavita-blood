@@ -65,7 +65,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.4 JSON del usuario
 - [x] 4.5a Leer el cuerpo de una petición como el original (400 y 415)
 - [x] 4.5 `admin/exists` y `register`, también con dos registros a la vez
-- [ ] 4.6 `login`: correcto, incorrecto y usuario inexistente
+- [x] 4.6 `login`: correcto, incorrecto y usuario inexistente
 - [ ] 4.7 Bloqueo tras 5 fallos
 - [ ] 4.8 Actualizar al entrar las contraseñas con formato antiguo
 - [ ] 4.9 Guardar, usar una sola vez y caducar el token de renovación

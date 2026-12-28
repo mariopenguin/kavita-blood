@@ -21,6 +21,7 @@ pub enum Action {
     Health,
     AdminExists,
     Register,
+    Login,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -54,6 +55,7 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/health", .Anyone, .Health),
         route(.Get, "/api/admin/exists", .Anyone, .AdminExists),
         route(.Post, "/api/account/register", .Anyone, .Register),
+        route(.Post, "/api/account/login", .Anyone, .Login),
     ]
 }
 
@@ -72,7 +74,7 @@ pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteC
 }
 
 /// The answer to a request: the route's rule first, and its action only if the rule holds.
-pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess } {
+pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess, kavita.auth.PasswordCheck } {
     // The original answers a wrong method like an unknown path, with an empty `404`.
     let .Some(found) = find_route(table, req.method(), req.path()) else { return http.Response.empty(404) }
     let at = found.at
@@ -109,7 +111,7 @@ priv fn refused(move res: http.Response) -> http.Response {
     res.with_header(REFUSED, "1")
 }
 
-priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess } fails { sql.Error } {
+priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess, kavita.auth.PasswordCheck } fails { sql.Error } {
     // An open route still learns who is asking, and neither a bad credential nor a failure to
     // look one up closes it.
     if access is .Anyone {
@@ -144,12 +146,13 @@ priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http
 /// and `req.param` does not see them. They are still percent-encoded as they were sent, so a
 /// handler that takes free text from one must percent-decode it first. Handlers live in files of
 /// their own; one that needs a service adds it here and to `respond`.
-priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error } {
     try {
         match action {
             .Health => text(200, "Ok"),
             .AdminExists => admin_exists_answer()?,
             .Register => register_answer(req, token_key)?,
+            .Login => login_answer(req, token_key)?,
         }
     } catch {
         Failed { what } => {

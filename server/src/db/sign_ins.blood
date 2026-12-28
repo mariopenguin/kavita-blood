@@ -1,0 +1,15 @@
+/// What signing in reads and writes of a user's row.
+namespace kavita.db
+
+/// The owner of an API key that has not expired at `now`.
+pub fn user_by_auth_key(key: str, now: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    let owner = sql"SELECT AppUserId FROM AppUserAuthKey WHERE \"Key\" = $key AND (ExpiresAtUtc IS NULL OR ExpiresAtUtc > $now) LIMIT 1".scalar_opt<i64>()?
+    let .Some(id) = owner else { return .None }
+    user_by_id(id)?
+}
+
+/// The failures counted against a user end with a sign-in.
+pub fn note_sign_in(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let concurrency = new_guid()?
+    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id".exec()?
+}

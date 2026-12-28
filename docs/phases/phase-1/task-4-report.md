@@ -66,3 +66,15 @@ which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
 - `tests/scenarios/account.json` against the original: 54/54 equal (built server). Token, key and
   trace values are masked by shape.
 - Until 4.9 the refresh token in the answer is a fresh one that nothing stores.
+
+## 4.6 login
+- `api/login.blood`, `db/sign_ins.blood` (key owner, reset of the failure count),
+  `auth/password_check.blood`: the check is a service (`PasswordCheck`, layer `Pbkdf2Check` in `main`),
+  so a test records which hashes each request checked. Unknown name and unusable stored hash check
+  `UNMATCHABLE_HASH`; a failed check of a cheaper old hash is followed by one of it, so every refusal
+  does exactly one full-cost check.
+- As the original, a user without the `Login` role is told the account is disabled before any check, and
+  a stored hash of garbage, which the original answers with a 500, is a wrong password here.
+- The refresh token is a fresh one that nothing stores until 4.9.
+- Scenarios against the original: 68/68 equal; the built server logged nothing but its address.
+- Quirk: a service's `default` layer does not satisfy the `needs` of a layer in a `provide`.

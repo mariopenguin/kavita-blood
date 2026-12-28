@@ -1,0 +1,69 @@
+/// Signing in with a name and password, or with an API key.
+namespace kavita.api
+
+priv const LOGIN_DTO: str = "Kavita.Models.DTOs.Account.LoginDto"
+
+/// Said of a name nobody has and of a wrong password alike.
+priv const BAD_CREDENTIALS: str = "Your credentials are not correct"
+
+/// `POST /api/account/login`.
+pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["username", "password", "apiKey"]
+    let fields = match move read_fields(req, LOGIN_DTO, "loginDto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let errors: Vec<(str, str)> = []
+    if fields[0] is .None { errors.push(("Username", "The Username field is required.")) }
+    if fields[1] is .None { errors.push(("Password", "The Password field is required.")) }
+    if !errors.is_empty() { return validation(errors) }
+    let api_key = fields[2].clone() ?? ""
+    let by_key = !api_key.is_empty()
+
+    let found = if by_key {
+        kavita.db.user_by_auth_key(api_key, kavita.db.stamp(std.sys.Clock.wall()))?
+    } else {
+        kavita.db.user_by_name(fields[0].clone() ?? "")?
+    }
+    let password = fields[1].clone() ?? ""
+    let .Some(user) = found else {
+        if !by_key { spend_a_check(password) }
+        return refused_login(BAD_CREDENTIALS)
+    }
+    if !kavita.db.roles_of(user.id)?.contains("Login") { return refused_login(said_to(user.id, "disabled-account")?) }
+    if !by_key {
+        if !password_matches(user.password_hash ?? "", password) { return refused_login(BAD_CREDENTIALS) }
+        try { kavita.db.note_sign_in(user.id)? } catch {
+            std.os.Errno { .. } => fail failed("no random bytes"),
+            e => fail e,
+        }
+    }
+    let .Some(current) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
+    session_answer(current, .Stored, token_key)?
+}
+
+/// Makes one check of the cost a new hash has, whatever is stored: none that succeeds where
+/// there is no usable hash, and a second, costly one after a cheap one that failed.
+priv fn password_matches(stored: str, password: str) -> bool needs { kavita.auth.PasswordCheck } {
+    if !kavita.auth.is_password_hash(stored) {
+        spend_a_check(password)
+        return false
+    }
+    let matched = kavita.auth.PasswordCheck.matches(stored, password)
+    if !matched && kavita.auth.needs_rehash(stored) { spend_a_check(password) }
+    matched
+}
+
+priv fn spend_a_check(password: str) needs { kavita.auth.PasswordCheck } {
+    let _ = kavita.auth.PasswordCheck.matches(kavita.auth.UNMATCHABLE_HASH, password)
+}
+
+priv fn refused_login(message: str) -> http.Response {
+    text(401, message)
+}
+
+/// A server message in the language the user reads.
+priv fn said_to(user_id: i64, key: str) -> str needs { sql.Db } fails { sql.Error } {
+    let locale = sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? "en"
+    translate(key, locale)
+}
