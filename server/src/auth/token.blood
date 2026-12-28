@@ -102,7 +102,8 @@ pub fn read(token: str, key: str, now: i64) -> Option<Session> {
 }
 
 /// The session in `token` even if it has expired, for renewing it as the original does. It proves
-/// identity only together with a valid refresh token; never accept it on its own.
+/// identity only together with a valid refresh token, a stamp equal to the user's current one and
+/// an account that may still sign in; never accept it on its own.
 pub fn read_for_refresh(token: str, key: str) -> Option<Session> {
     // An allowance no time can exceed switches the lifetime checks off.
     verified_session(token, key, 0, std.u64.MAX)
