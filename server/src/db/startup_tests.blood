@@ -205,3 +205,95 @@ test "a database that already matches is not written at all" {
         assert !std.sys.Fs.exists("$db-wal")?
     }
 }
+
+/// Nine backups older than any this test makes.
+priv fn plant_older(backups: str, count: u64) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let planted: Vec<str> = []
+    for day in 1..count + 1 {
+        let name = "kavita_2000010${day}_000000.db"
+        if day > 9 { name = "kavita_200001${day}_000000.db" }
+        plant(backups, name)?
+        planted.push(name)
+    }
+    planted
+}
+
+priv fn all_there(backups: str, wanted: Vec<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = names(backups)?
+    for name in wanted { if !found.contains(name.clone()) { return false } }
+    true
+}
+
+test "a server restarted over and over, failing or not, deletes no older backup" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert started(dir) == "ok"
+        let backups = std.path.join(dir, "backups")
+        let older = plant_older(backups, 9)?
+        let settings = std.path.join(dir, "appsettings.json")
+        let good = std.sys.Fs.read_text(settings)?
+        std.sys.write_text(settings, "{\"Port\":0}")?
+        for _ in 0..10u64 { assert started(dir) != "ok" }
+        assert all_there(backups, older)?
+        assert names(backups)?.len() == 10
+        std.sys.write_text(settings, good)?
+        for _ in 0..10u64 { assert started(dir) == "ok" }
+        assert all_there(backups, older)?
+        assert names(backups)?.len() == 10
+    }
+}
+
+test "a start after a change adds one copy and then prunes to ten" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert started(dir) == "ok"
+        let backups = std.path.join(dir, "backups")
+        let older = plant_older(backups, 10)?
+        assert started(dir) == "ok"
+        let first = names(backups)?
+        assert first.len() == 10 && !first.contains(older[0].clone()) && first.contains(older[1].clone())
+        assert started(dir) == "ok"
+        assert names(backups)? == first
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let _ = sql"UPDATE ServerSetting SET Value = 'changed' WHERE Key = 20".exec()?
+        }
+        assert started(dir) == "ok"
+        let second = names(backups)?
+        assert second.len() == 10 && !second.contains(older[1].clone()) && second.contains(older[2].clone())
+    }
+}
+
+/// Larger than one block of the comparison, so that the last block matters.
+priv fn filled(length: u64, last: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 1..length { out.push(7) }
+    out.push(last)
+    out
+}
+
+test "copies are the same only if the database and its log are, byte for byte" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let a = std.path.join(dir, "a.db")
+        let b = std.path.join(dir, "b.db")
+        std.sys.Fs.write(a, filled(200_000, 1))?
+        std.sys.Fs.write(b, filled(200_000, 1))?
+        assert same_database(a, b)?
+        std.sys.Fs.write(b, filled(200_000, 2))?
+        assert !same_database(a, b)?
+        std.sys.Fs.write(b, filled(200_001, 1))?
+        assert !same_database(a, b)?
+        std.sys.Fs.write(b, filled(200_000, 1))?
+        std.sys.write_text("$b-wal", "frames")?
+        assert !same_database(a, b)?
+        assert !same_database(b, a)?
+        std.sys.write_text("$a-wal", "frames")?
+        assert same_database(a, b)?
+    }
+}

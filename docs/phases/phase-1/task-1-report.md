@@ -133,3 +133,17 @@ let port = settings.port
 - As the original does, a start now writes `IpAddresses` as `''` when appsettings.json has none, and
   resets the backup folder row to `<config>/backups`.
 - On a filesystem without hard links, publication falls back to a rename, guarded only by the lock.
+
+## Fix round 2
+
+### Step 1.8 (items 1-3): a restart loop keeps the older backups
+
+- A new accepted copy that repeats the newest backup (database, log and journal, compared 64 KiB at a
+  time) is discarded, and the resync reads the older one instead. Pruning happens last, after the
+  settings are accepted and the resync succeeded, and only when a copy was added.
+- Red, `blood test server/src/db/startup_tests.blood` with a stub `same_database`:
+  `picked=7 executed=7 passed=4 failed=3` (the restart loop, the add-and-prune case, the comparison).
+- Green, `blood test server/src/db/startup_tests.blood server/src/db/open_tests.blood`:
+  `picked=23 passed=23 failed=0`. `blood check` ok; `tools/step.sh` ran the full suite before committing.
+- One earlier test changed: "a v0.9.2 database is copied to backups and left alone" now changes a row
+  between its two re-starts, since identical copies are no longer kept twice.

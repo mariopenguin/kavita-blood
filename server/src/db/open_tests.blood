@@ -101,8 +101,12 @@ test "a v0.9.2 database is copied to backups and left alone" {
         let db = std.path.join(dir, "kavita.db")
         let before = read(db)?
         prepare(dir)?
-        prepare(dir)?
         assert read(db)? == before
+        // A change in between, so that the second start has something new to copy.
+        provide { sql.sqlite.Open(db, .{}) } {
+            let _ = sql"UPDATE ServerSetting SET Value = 'changed' WHERE Key = 20".exec()?
+        }
+        prepare(dir)?
         let backups = std.path.join(dir, "backups")
         let made = names(backups)?
         // Two starts within one second must not overwrite each other's copy.

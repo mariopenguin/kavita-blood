@@ -40,7 +40,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.5 Conservar solo las 10 copias de arranque más recientes
 - [x] 1.6 Actualizar puerto y carpetas al arrancar
 - [x] 1.7 Segunda revisión
-- [ ] 1.8 No perder copias antiguas si el servidor se reinicia en bucle
+- [x] 1.8 No perder copias antiguas si el servidor se reinicia en bucle
 - [ ] 1.9 Mensajes claros con el disco lleno y limpieza de restos
 - [ ] 1.10 Comprobar esas correcciones
 
