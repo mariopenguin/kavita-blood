@@ -48,7 +48,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 3.1 Respuestas · 3.2 Mensajes en 43 idiomas · 3.3 Revisión
 - [x] 3.4 Quién llama · 3.5 Tabla de rutas · 3.6 Rutas sin distinguir mayúsculas
 - [x] 3.7 Corregir los fallos de la revisión
-- [ ] 3.8 Segunda revisión
+- [x] 3.8 Segunda revisión
 - [ ] 3.9 Llevar 1, 2 y 3 a `main`
 
 **4. Registro y login**

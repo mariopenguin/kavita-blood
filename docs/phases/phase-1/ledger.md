@@ -61,3 +61,9 @@ User instruction: the session may stop for lack of quota and resume hours later.
 Ruling: steps are merged into the development branch before review, so that nothing is lost; main moves only when no reviewed-pending work is in what it would receive.
 Ruling: this ledger, briefs and reports now live in docs/phases/phase-1/ (the .superpowers path is a link); review diffs stay out of git.
 User instruction: check the quota every 10 minutes and stop when 10 % of the 5-hour window is left. Rule written in docs/PROGRESS.md, section "Cuota". Ruling: the weekly window follows the same rule, and nothing new starts from 80 % — several agents can spend a lot between two checks — wastes some quota if wrong.
+Task 3b: complete (commits faa8a6f..994e8c0, scoped re-review approved). Deferred minors:
+- key_access.blood: read the clock inside the lock, or subtract without underflow, before any worker thread exists (must be done with the first WorkerPool).
+- A write on one database handle makes the next request on the other re-check the file (18 ms at 1 MB, 88 ms at 262 MB): remember it for the scanner in phase 3.
+- sql.Error at start-up needs a clear message.
+Task 1: fix round 1 done (49c71d7), merged with 3b in the development branch; scoped re-review running. 3b scoped re-review running.
+Task 4: steps 4.1-4.4 dispatched, worktree task-4.
