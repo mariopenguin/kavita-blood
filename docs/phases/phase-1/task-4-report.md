@@ -145,3 +145,10 @@ Commands, from the worktree:
   written `lastAccessedAtUtc` (it does so in a background job).
 - Differences: a locked account cannot renew (the original allows it with a token an API-key sign-in got
   during the lockout); a reused refresh token is refused (see 4.9).
+
+## 4.11 Read-only account routes
+- `api/account.blood`: `GET account` (no tokens), `roles`, `email-confirmed`, `is-email-valid` (signed in,
+  token or key) and `oidc-authenticated` (anyone, always `false`).
+- `is-email-valid` is .NET's rule: one `@`, neither first nor last, no line break.
+- Comparator: 123/123 equal.
+- Concern: `oidc-authenticated` and the cookie rule of `refresh-account` assume no single sign-on.
