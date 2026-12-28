@@ -6,8 +6,11 @@ priv const LOGIN_DTO: str = "Kavita.Models.DTOs.Account.LoginDto"
 /// Said of a name nobody has and of a wrong password alike.
 priv const BAD_CREDENTIALS: str = "Your credentials are not correct"
 
+/// What the log calls this route.
+priv const LOGIN_ROUTE: str = "POST /api/account/login"
+
 /// `POST /api/account/login`.
-pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, Failed } {
+pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error, Failed } {
     let names: Vec<str> = ["username", "password", "apiKey"]
     let fields = match move read_fields(req, LOGIN_DTO, "loginDto", names.view_of()) {
         .Fields(found) => found,
@@ -28,32 +31,34 @@ pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { 
     let password = fields[1].clone() ?? ""
     let .Some(user) = found else {
         if !by_key { spend_a_check(password) }
-        return refused_login(BAD_CREDENTIALS)
+        return refused_login(req, "wrong", BAD_CREDENTIALS)
     }
-    if !kavita.db.roles_of(user.id)?.contains("Login") { return refused_login(said_to(user.id, "disabled-account")?) }
+    if !kavita.db.roles_of(user.id)?.contains("Login") { return refused_login(req, "not allowed", said_to(user.id, "disabled-account")?) }
     // Read for an API key too, which a setting that cannot be read stops as well.
     let passwords_off = try { kavita.db.password_sign_in_off()? } catch {
         std.json.Bad { .. } => fail failed("the OpenID Connect setting cannot be read"),
         e => fail e,
     }
     if !by_key {
-        if passwords_off { return refused_login(said_to(user.id, "password-authentication-disabled")?) }
+        if passwords_off { return refused_login(req, "not allowed", said_to(user.id, "password-authentication-disabled")?) }
         let outcome = try { password_attempt(user, password)? } catch {
             std.os.Errno { .. } => fail failed("no random bytes"),
             e => fail e,
         }
         match outcome {
             .SignedIn => {},
-            .Wrong => return refused_login(BAD_CREDENTIALS),
-            .Locked => return refused_login(said_to(user.id, "locked-out")?),
+            .Wrong => return refused_login(req, "wrong", BAD_CREDENTIALS),
+            .Locked => return refused_login(req, "locked", said_to(user.id, "locked-out")?),
         }
     }
     let .Some(current) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
+    // The role may have been taken away while the password was being checked.
+    if !kavita.db.roles_of(current.id)?.contains("Login") { return refused_login(req, "not allowed", said_to(current.id, "disabled-account")?) }
     session_answer(current, .Stored, token_key)?
 }
 
 /// A locked account is answered without looking at the password.
-priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.Attempt needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, std.os.Errno } {
+priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.Attempt needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error, std.os.Errno } {
     if kavita.db.is_locked(user, kavita.db.stamp(std.sys.Clock.wall())) {
         kavita.db.renew_security_stamp(user.id)?
         return .Locked
@@ -61,13 +66,27 @@ priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.At
     // Outside the transaction that records it, so that no other writer waits for the hashing.
     let stored = user.password_hash ?? ""
     let matched = password_matches(stored, password)
-    let outcome = kavita.db.settle_attempt(user.id, matched)?
+    let outcome = kavita.db.settle_attempt(user.id, stored, matched)?
     if outcome is .SignedIn && kavita.auth.needs_rehash(stored) {
-        // The password was right, so a hash that cannot be made now waits for the next sign-in.
-        let renewed: Option<str> = try kavita.auth.hash_password(password)
-        if renewed is .Some(hash) { kavita.db.replace_password_hash(user.id, stored, hash)? }
+        rehash(user.id, stored, password)
     }
     outcome
+}
+
+/// The password was right, so a new hash that cannot be made or stored now is only logged, and
+/// waits for the next sign-in.
+priv fn rehash(user_id: i64, checked: str, password: str) needs { sql.Db, std.sys.Random, std.sys.Stdio } {
+    let made: Option<str> = try kavita.auth.hash_password(password)
+    let .Some(hash) = made else {
+        std.sys.Stdio.eprintln("$LOGIN_ROUTE: the password was not rehashed: no hash could be made")
+        return
+    }
+    try {
+        kavita.db.replace_password_hash(user_id, checked, hash)?
+    } catch {
+        std.os.Errno { .. } => std.sys.Stdio.eprintln("$LOGIN_ROUTE: the password was not rehashed: no random bytes"),
+        e => std.sys.Stdio.eprintln("$LOGIN_ROUTE: the password was not rehashed: database $e"),
+    }
 }
 
 /// Makes one check of the cost a new hash has, whatever is stored: none that succeeds where
@@ -86,8 +105,23 @@ priv fn spend_a_check(password: str) needs { kavita.auth.PasswordCheck } {
     let _ = kavita.auth.PasswordCheck.matches(kavita.auth.UNMATCHABLE_HASH, password)
 }
 
-priv fn refused_login(message: str) -> http.Response {
+/// Leaves one line of the refusal, with nothing that was typed.
+priv fn refused_login(req: http.Request, outcome: str, message: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$LOGIN_ROUTE: sign-in refused ($outcome) ${sender(req)}")
     text(401, message)
+}
+
+/// The HTTP server does not say who is connected, so the address is the one a proxy passed on,
+/// and a client with no proxy in front can write there what it likes. Only an address is logged.
+priv fn sender(req: http.Request) -> str {
+    let passed = header_values(req, "x-forwarded-for")
+    let last = loop (rest: str = passed.clone()) {
+        let .Ok(comma) = try rest.find(",") else { break rest }
+        continue(rest[comma + 1..rest.len()].clone())
+    }
+    let address = last.trim()
+    if (try std.sys.SocketAddr.parse_ip(address, 0)).is_err() { return "from an unknown address" }
+    "forwarded for $address"
 }
 
 /// A server message in the language the user reads.

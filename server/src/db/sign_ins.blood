@@ -49,8 +49,9 @@ pub fn is_locked(user: UserRow, now: str) -> bool {
 
 /// Records the outcome of checking a password. The row is read in the transaction that writes
 /// it, so no failure is lost to another attempt, and an account that was locked while the
-/// password was being checked says nothing about it.
-pub fn settle_attempt(user_id: i64, matched: bool) -> Attempt needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+/// password was being checked says nothing about it. `checked` is the hash the password was
+/// compared with: a row that has another one by now counts the attempt as a wrong password.
+pub fn settle_attempt(user_id: i64, checked: str, matched: bool) -> Attempt needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let at = std.sys.Clock.wall()
     sql.tx_write(|mut tx: sql.Tx| -> Attempt {
         provide { sql.InTx(tx.id()) } {
@@ -60,7 +61,7 @@ pub fn settle_attempt(user_id: i64, matched: bool) -> Attempt needs { sql.Db, st
                 .Some(user) => if is_locked(user, stamp(at)) {
                     renew_security_stamp(user_id)?
                     .Locked
-                } else if matched {
+                } else if matched && std.crypto.ct_eq(user.password_hash ?? "", checked) {
                     note_sign_in(user_id)?
                     .SignedIn
                 } else {

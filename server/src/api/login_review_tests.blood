@@ -133,3 +133,116 @@ test "counts at the ends of what a row can hold neither end the process nor spoi
         }
     }
 }
+
+/// Does the real check, then changes what `Meddle` names, as another request could meanwhile.
+priv layer Meddling: kavita.auth.PasswordCheck needs { sql.Db } {
+    fn matches(stored: str, password: str) -> bool {
+        match (sql"SELECT What FROM Meddle".scalar_opt<str>() ?? .None) ?? "" {
+            "password" => { let _ = sql"UPDATE AspNetUsers SET PasswordHash = 'changed'".exec() ?? 0 },
+            "role" => { let _ = sql"DELETE FROM AspNetUserRoles".exec() ?? 0 },
+            _ => {},
+        }
+        kavita.auth.verify_password(stored, password)
+    }
+}
+
+test "a password or a role that changed during the check does not sign in" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Meddling, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let _ = sql"CREATE TABLE Meddle (What TEXT)".exec()?
+            let roles: Vec<str> = ["Login"]
+            let good = kavita.auth.hash_password("Passw0rd!")?
+            let kim = person("Kim", good, roles)?
+
+            let _ = sql"INSERT INTO Meddle (What) VALUES ('password')".exec()?
+            assert login_as("Kim", "Passw0rd!")? == NOT_CORRECT
+            assert failures_of(kim)? == 1
+            assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 0
+
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = $good".exec()?
+            let _ = sql"UPDATE Meddle SET What = 'role'".exec()?
+            assert login_as("Kim", "Passw0rd!")? == "401 text/plain; charset=utf-8 Your account is disabled. Contact the server admin."
+            assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 0
+        }
+    }
+}
+
+test "the token of the sign-in that rehashed carries the new security stamp" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", OLD_HASH, roles)?
+            let stamp = stamp_of(kim)?
+            let body = login_body(named("Kim", "Passw0rd!")).body_text()?
+            let token = std.json.Cursor.new(body).field("token")?.as_str()?
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            let .Some(session) = kavita.auth.read(token, settings().token_key, now) else {
+                assert false
+                return
+            }
+            assert session.stamp != stamp && session.stamp == stamp_of(kim)?
+        }
+    }
+}
+
+test "a rehash that fails is logged and the sign-in goes on" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", OLD_HASH, roles)?
+            let stamp = stamp_of(kim)?
+            let _ = sql"CREATE TRIGGER keep_hash BEFORE UPDATE OF PasswordHash ON AspNetUsers BEGIN SELECT RAISE(ABORT, 'kept'); END".exec()?
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert hash_of(kim)? == OLD_HASH && stamp_of(kim)? == stamp
+            let logged = std.sys.Stdio.CaptureControl.stderr_text()?
+            assert logged.starts_with("POST /api/account/login: the password was not rehashed: database ")
+            assert !logged.contains("Passw0rd") && !logged.contains("Kim")
+        }
+    }
+}
+
+priv fn login_from(forwarded: str, name: str, password: str) -> u16 needs { http.Exchange } {
+    let req = http.TestReq.post("/api/account/login").header("Content-Type", "application/json").header("X-Forwarded-For", forwarded)
+    http.call_exchange(req.body_text(named(name, password))).status
+}
+
+test "a refused sign-in leaves one line with the outcome and the address, never the name" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            // The last address is the one the nearest proxy added.
+            assert login_from("10.0.0.1, 203.0.113.7", "Secretname", "x") == 401
+            assert login_from("2001:db8::1", "Kim", "wrong!") == 401
+            assert login_from("Secretname", "Kim", "wrong!") == 401
+            set_lockout_end(kim, "2999-01-01 00:00:00+00:00")?
+            assert login_as("Kim", "Passw0rd!")? == LOCKED_OUT
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnd = NULL".exec()?
+            set_oidc(r#"{"Authority":"a","DisablePasswordAuthentication":true}"#)?
+            assert login_body(named("Kim", "Passw0rd!")).status == 401
+            let _ = sql"DELETE FROM AspNetUserRoles".exec()?
+            assert login_body(named("Kim", "Passw0rd!")).status == 401
+
+            let line = "POST /api/account/login: sign-in refused"
+            let unknown = "from an unknown address"
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "$line (wrong) forwarded for 203.0.113.7\n$line (wrong) forwarded for 2001:db8::1\n$line (wrong) $unknown\n$line (locked) $unknown\n$line (not allowed) $unknown\n$line (not allowed) $unknown\n"
+        }
+    }
+}
