@@ -102,3 +102,10 @@ Deferred minors: json_scan.blood:117 quotes the rest of a bad body without a lim
 Task 4: steps 4.9-4.11 done (79a77e0, d4142a0, 99e8896), 201/201 tests, 123/123 answers equal to the original. Not reviewed yet: one review covers them and 4.8c (4.8e + 4.11b), after which main moves.
 Ruling: refresh tokens stay single use, and a locked account cannot renew with one, stricter than the original on purpose — if wrong, two browser tabs renewing at once could sign one of them out. Phase 2 must test that with the real web client, two tabs open, and allow a short grace period if it happens.
 Note for the OIDC work: oidc-authenticated always answers false and the cookie rule of refresh-account assumes there is no single sign-on.
+Task 4: step 4.8c done (e4f944b, 2f8e3f6, 4dd8442, saved head 9478c14), 205/205 tests. Combined review of 4.8c and 4.9-4.11 at 9478c14 (steps 4.8e and 4.11b).
+Finding of fact: the original ignores the stored `Enabled` of the OIDC setting; sign-in with OIDC counts as on when `Authority` is not empty. The port follows the original.
+For 4.8d: with workers, two first sign-ins at once on an old hash could count one as a wrong password; the HTTP package gives no peer address, so the refusal log uses the last X-Forwarded-For, which a client can forge without a proxy.
+Task 4: 4.8c approved (all findings resolved at 9478c14). Review of 4.9-4.11: 1 Important, plan-mandated: one stored refresh token per user signs out every other device.
+Ruling: the plan was wrong. Several sessions per user, each token still single use: task-4-fixes-3.md, step 4.11c. The earlier ruling about two tabs stays for phase 2.
+Next, in this order: 4.11c, its check (4.11d), main; then 4.8d, 4.12, 4.13; then Tasks 5, 6 and 7 in parallel.
+State: no agent running, no unsaved work. Worktree task-4 is free.
