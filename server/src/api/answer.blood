@@ -1,0 +1,115 @@
+/// The shapes of answer Kavita v0.9.2 gives, as ASP.NET writes them.
+///
+/// `X-Frame-Options` and `Content-Security-Policy` are not set here: the server adds them to
+/// every response as it leaves.
+namespace kavita.api
+
+const JSON_TYPE: str = "application/json; charset=utf-8"
+const TEXT_TYPE: str = "text/plain; charset=utf-8"
+const PROBLEM_TYPE: str = "application/problem+json; charset=utf-8"
+
+/// `Ok(value)`.
+pub fn ok_json<T: std.Json>(value: T) -> http.Response {
+    http.Response.json(200, value).with_content_type(JSON_TYPE)
+}
+
+/// `Ok()`.
+pub fn ok_empty() -> http.Response {
+    http.Response.empty(200)
+}
+
+/// A string result, such as `BadRequest(message)` or `Unauthorized(message)`.
+pub fn text(status: u16, message: str) -> http.Response {
+    http.Response.text(status, message.clone()).with_content_type(TEXT_TYPE)
+}
+
+/// The challenge to a request that carries no token.
+pub fn unauthorized() -> http.Response {
+    http.Response.empty(401).with_header("WWW-Authenticate", "Bearer")
+}
+
+/// The answer to a user whose role does not allow the route.
+pub fn forbidden() -> http.Response {
+    http.Response.empty(403)
+}
+
+/// A controller's `NotFound()`. A route that does not exist has an empty body instead.
+pub fn not_found() -> http.Response needs { std.sys.Random } {
+    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.5\",\"title\":\"Not Found\",\"status\":404,\"traceId\":\"${trace_id()}\"}"
+    problem(404, move body)
+}
+
+/// The `400` of a request that fails model validation; `errors` pairs a field with a message.
+pub fn validation(errors: Vec<(str, str)>) -> http.Response needs { std.sys.Random } {
+    let fields = Map.new<str, Vec<str>>()
+    for pair in errors {
+        let messages: Vec<str> = fields.lookup(pair.0) ?? []
+        messages.push(pair.1.clone())
+        fields.insert(pair.0.clone(), move messages)
+    }
+    let names: Vec<str> = []
+    for name in fields.keys_view() { names.push(name.clone()) }
+    names.sort_by({ (a: str, b: str) -> Ordering => field_order(a, b) })
+
+    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.1\",\"title\":\"One or more validation errors occurred.\",\"status\":400,\"errors\":{"
+    let separator = ""
+    for name in names {
+        let messages: Vec<str> = fields.lookup(name) ?? []
+        body.push(separator)
+        body.push(std.json.encode(name))
+        body.push(":")
+        body.push(std.json.encode(messages))
+        separator = ","
+    }
+    body.push("},\"traceId\":\"${trace_id()}\"}")
+    problem(400, move body)
+}
+
+priv fn problem(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type(PROBLEM_TYPE)
+}
+
+/// The order `ModelStateDictionary` lists fields in: less nested first, then segment by
+/// segment, shorter before longer and then alphabetically ignoring case.
+priv fn field_order(a: str, b: str) -> Ordering {
+    let left = a.split(".")
+    let right = b.split(".")
+    match left.len().cmp(right.len()) {
+        .Equal => {}
+        unequal => return unequal,
+    }
+    for i in 0..left.len() {
+        let x = left[i].lower()
+        let y = right[i].lower()
+        match x.len().cmp(y.len()) {
+            .Equal => {}
+            unequal => return unequal,
+        }
+        match x.cmp(y) {
+            .Equal => {}
+            unequal => return unequal,
+        }
+    }
+    .Equal
+}
+
+/// A W3C trace context id, which ASP.NET puts in every problem answer: version, 16 random
+/// bytes of trace, 8 of span, and the flags of a request that nobody samples.
+priv fn trace_id() -> str needs { std.sys.Random } {
+    // Without entropy the answer is still worth sending; an all-zero id would be invalid W3C.
+    let random = std.sys.Random.bytes(24) ?? Vec.filled<u8>(24, 1u8)
+    let out = "00-"
+    for i in 0..random.len() {
+        if i == 16 { out.push("-") }
+        push_hex(mut out, random[i])
+    }
+    out.push("-00")
+    out
+}
+
+priv fn push_hex(mut out: str, byte: u8) {
+    let digits: str = "0123456789abcdef"
+    let value = byte.to_u64()
+    out.push(digits[value / 16..value / 16 + 1])
+    out.push(digits[value % 16..value % 16 + 1])
+}

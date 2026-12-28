@@ -1,0 +1,126 @@
+/// Expected values are the answers of the original v0.9.2, captured with curl.
+namespace kavita.api
+
+@derive(std.Json)
+struct Sample { id: u64, name: str }
+
+priv fn body_text(res: http.Response) -> str {
+    match res.body {
+        .Text(s) => s.clone(),
+        .Empty => "",
+        _ => "<not text>",
+    }
+}
+
+priv fn is_lower_hex(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The body up to the trace id, after checking that the id has the W3C form.
+priv fn expect_traced(res: http.Response) -> str {
+    let body = body_text(res)
+    let parts = body.split(",\"traceId\":\"")
+    assert parts.len() == 2
+    let tail = parts[1].clone()
+    assert tail.ends_with("\"}")
+    let ids = tail.replace("\"}", "").split("-")
+    assert ids.len() == 4
+    assert ids[0] == "00"
+    assert ids[1].len() == 32 && is_lower_hex(ids[1])
+    assert ids[2].len() == 16 && is_lower_hex(ids[2])
+    assert ids[3] == "00"
+    parts[0].clone()
+}
+
+test "a value is answered as JSON with the charset" {
+    let res = ok_json(Sample { id: 1, name: "it's <é> \"x\"" })
+    assert res.status == 200
+    assert res.content_type == "application/json; charset=utf-8"
+    assert body_text(res) == r#"{"id":1,"name":"it's <é> \"x\""}"#
+}
+
+test "the role list is answered as captured" {
+    let roles: Vec<str> = ["Admin", "Pleb", "Download", "Change Password", "Bookmark", "Change Restriction", "Login", "Read Only", "Promote"]
+    let res = ok_json(roles)
+    assert body_text(res) == r#"["Admin","Pleb","Download","Change Password","Bookmark","Change Restriction","Login","Read Only","Promote"]"#
+}
+
+test "an empty success has no body and no content type" {
+    let res = ok_empty()
+    assert res.status == 200
+    assert res.content_type == ""
+    assert body_text(res) == ""
+}
+
+test "a message is plain text" {
+    let res = text(401, "Your credentials are not correct")
+    assert res.status == 401
+    assert res.content_type == "text/plain; charset=utf-8"
+    assert body_text(res) == "Your credentials are not correct"
+}
+
+test "a missing token is challenged with no body" {
+    let res = unauthorized()
+    assert res.status == 401
+    assert res.content_type == ""
+    assert res.header("WWW-Authenticate") == .Some("Bearer")
+    assert body_text(res) == ""
+}
+
+test "a forbidden role gets an empty 403" {
+    let res = forbidden()
+    assert res.status == 403
+    assert res.content_type == ""
+    assert res.header("WWW-Authenticate") is .None
+    assert body_text(res) == ""
+}
+
+test "not found is problem JSON" {
+    provide { std.sys.Random.Fixed } {
+        let res = not_found()
+        assert res.status == 404
+        assert res.content_type == "application/problem+json; charset=utf-8"
+        assert expect_traced(res) == r#"{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404"#
+    }
+}
+
+test "validation errors are ordered by field as ASP.NET orders them" {
+    provide { std.sys.Random.Fixed } {
+        let res = validation([
+            ("Username", "The Username field is required."),
+            ("Password", "The field Password must be a string with a minimum length of 6 and a maximum length of 256."),
+            ("Token", "The Token field is required."),
+            ("Email", "The Email field is required."),
+        ])
+        assert res.status == 400
+        assert res.content_type == "application/problem+json; charset=utf-8"
+        assert expect_traced(res) == r#"{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.1","title":"One or more validation errors occurred.","status":400,"errors":{"Email":["The Email field is required."],"Token":["The Token field is required."],"Password":["The field Password must be a string with a minimum length of 6 and a maximum length of 256."],"Username":["The Username field is required."]}"#
+    }
+}
+
+test "a nested field comes after every plain one" {
+    provide { std.sys.Random.Fixed } {
+        let res = validation([
+            ("$.username", "'<' is an invalid start of a value. Path: $.username | LineNumber: 0 | BytePositionInLine: 13."),
+            ("loginDto", "The loginDto field is required."),
+        ])
+        assert expect_traced(res).ends_with(r#""errors":{"loginDto":["The loginDto field is required."],"$.username":["'<' is an invalid start of a value. Path: $.username | LineNumber: 0 | BytePositionInLine: 13."]}"#)
+    }
+}
+
+test "the messages of one field share a list, in the order given" {
+    provide { std.sys.Random.Fixed } {
+        let res = validation([("loginDto", "second field"), ("$", "Expected a '\"'."), ("loginDto", "again")])
+        assert expect_traced(res).ends_with(r#""errors":{"$":["Expected a '\"'."],"loginDto":["second field","again"]}"#)
+    }
+}
+
+test "each answer gets its own trace id" {
+    provide { std.sys.Random.Live } {
+        assert body_text(not_found()) != body_text(not_found())
+    }
+}

@@ -1,0 +1,100 @@
+namespace kavita.api
+
+test "a known key is read in the asked locale" {
+    assert translate("denied", "en") == "Not allowed"
+    assert translate("denied", "es") == "No permitido"
+}
+
+test "a key missing in the locale is answered in English" {
+    assert translate("folder-unreadable", "es") == translate("folder-unreadable", "en")
+    assert translate("folder-unreadable", "es") != "folder-unreadable"
+}
+
+test "a key missing everywhere is answered with the key" {
+    assert translate("no-such-key", "es") == "no-such-key"
+    assert translate_with("no-such-{0}", "en", ["x"]) == "no-such-{0}"
+}
+
+test "an unknown or blank locale is answered in English" {
+    assert translate("denied", "xx") == "Not allowed"
+    assert translate("denied", "") == "Not allowed"
+}
+
+test "placeholders are filled by number" {
+    assert translate_with("validate-email", "en", ["bad"]) == "There was an issue validating your email: bad"
+    assert translate_with("issue-num", "en", ["#", "7"]) == "Issue #7"
+}
+
+test "a placeholder without a matching argument stays as written" {
+    assert translate("issue-num", "en") == "Issue {0}{1}"
+    assert translate_with("issue-num", "en", ["#"]) == "Issue #{1}"
+}
+
+test "a translation that lost a placeholder gives way to English" {
+    assert translate("cbl-repo-path-not-found", "it") == "{0} was not found in the CBL repository"
+    assert translate("user-already-registered", "ta") == "User is already registered as {0}"
+}
+
+test "doubled braces are one brace only when there are arguments" {
+    assert fill("{{Provider}} {0}", ["x"]) == "{Provider} x"
+    assert fill("é}} {{ {x} { {0", ["x"]) == "é} { {x} { {0"
+    assert translate_with("denied", "en", []) == "Not allowed"
+}
+
+test "every message file is reachable through the lookup" {
+    // One message per file, different from English and from every other file, so that a
+    // missing or crossed arm cannot pass through the fallback.
+    let samples = [
+        ("ar", "confirm-email", r#"عليك تأكيد بريدك الإلكتروني اولا"#),
+        ("as", "email.auth-key-expiring-fragment.name-header", r#"নাম"#),
+        ("ca", "nothing-to-do", r#"Res a fer"#),
+        ("cs", "email.auth-key-expiring-fragment.name-header", r#"Název"#),
+        ("da", "reading-list-updated", r#"Opdateret"#),
+        ("de", "search", r#"Suche"#),
+        ("el", "invalid-token", r#"Άκυρο token"#),
+        ("en", "email.auth-key-expiring-fragment.name-header", r#"Name"#),
+        ("es", "search", r#"Buscar"#),
+        ("et", "email.auth-key-expiring-fragment.name-header", r#"Nimi"#),
+        ("fa", "confirm-email", r#"اول ایمیل خود را تایید کنید"#),
+        ("fi", "search", r#"Haku"#),
+        ("fr", "email.auth-key-expiring-fragment.name-header", r#"Nom"#),
+        ("ga", "email.auth-key-expiring-fragment.name-header", r#"Ainm"#),
+        ("he", "denied", r#"לא מאושר"#),
+        ("hi", "search", r#"खोज"#),
+        ("hu", "backup", r#"Mentés"#),
+        ("id", "backup", r#"Cadangan"#),
+        ("it", "cleanup", r#"Pulizia"#),
+        ("ja", "search", r#"検索"#),
+        ("ko", "search", r#"검색"#),
+        ("lv", "collection-deleted", r#"Kolekcija izdzēsta"#),
+        ("ms", "invalid-token", r#"Token tidak sah"#),
+        ("nb_NO", "denied", r#"Ikke tillat"#),
+        ("nl", "email.auth-key-expiring-fragment.name-header", r#"Naam"#),
+        ("pl", "email.auth-key-expiring-fragment.name-header", r#"Nazwa"#),
+        ("pt", "cleanup", r#"Limpar"#),
+        ("pt-PT", "reading-list-updated", r#"Atualizada"#),
+        ("pt_BR", "search", r#"Pesquisar"#),
+        ("ru", "email.auth-key-expiring-fragment.name-header", r#"Имя"#),
+        ("sk", "email.auth-key-expiring-fragment.name-header", r#"Meno"#),
+        ("sv", "search", r#"Sök"#),
+        ("ta", "search", r#"தேடல்"#),
+        ("te", "denied", r#"అనుమతి లేదు"#),
+        ("th", "search", r#"ค้นหา"#),
+        ("tr", "reading-list-updated", r#"Güncellendi"#),
+        ("uk", "search", r#"Пошук"#),
+        ("vi", "email.auth-key-expiring-fragment.name-header", r#"Tên"#),
+        ("zh_Hans", "want-to-read", r#"想读"#),
+        ("zh_Hant", "search", r#"搜尋"#),
+    ]
+    assert samples.len() == 40
+    for sample in samples {
+        assert translate(sample.1, sample.0) == sample.2
+    }
+}
+
+test "the files the original ships with no message answer in English" {
+    for locale in ["hr", "lt", "sl"] {
+        assert catalog_lookup(locale, "denied") is .None
+        assert translate("denied", locale) == "Not allowed"
+    }
+}
