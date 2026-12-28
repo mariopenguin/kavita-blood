@@ -76,3 +76,7 @@ Ruling: the temporary database gets its own unlikely name instead of kavita.db.n
 Ruling: the future-dated backups minor joins this round, same lines of code.
 Task 4: steps 4.1-4.4 done (3728106, 48313f9, 6882ade, 81d8f73, a1e597a), 148/148 tests; not reviewed yet, the review is step 4.13. Steps 4.5-4.8 dispatched to the same agent.
 For Task 6: the original's invite path looks e-mails up by lower(Email), not NormalizedEmail; check which accounts that makes different.
+Task 1: fix round 3/5 done (3347cf1, 76a4437, d343e59, ad5a9ff), 161/161 tests; scoped re-review running (step 1.12).
+Deferred minors: pruning trusts the backup's name pattern; without hard links the rename fallback could overwrite a kavita.db that the original creates in that instant.
+Task 1: re-review 3: items 2 and 3 resolved, item 1 partly (a write-protected identical backup still refuses the start). Fix round 4/5: task-1-fixes-4.md, step 1.13.
+Ruling: round 4 goes to a fresh implementer, still on Sonnet — the cause and the fix are fully specified, so the stuck-implementer escalation does not apply — costs round 5 if wrong.

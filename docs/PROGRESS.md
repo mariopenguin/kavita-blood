@@ -44,7 +44,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.9 Mensajes claros con el disco lleno y limpieza de restos
 - [x] 1.10 Comprobar esas correcciones
 - [x] 1.11 Copias ilegibles o con fecha futura, y no borrar archivos ajenos
-- [ ] 1.12 Comprobar la 1.11
+- [x] 1.12 Comprobar la 1.11
+- [ ] 1.13 Arrancar también con copias antiguas protegidas contra escritura
+- [ ] 1.14 Comprobar la 1.13
 
 **2. Contraseñas y sesiones**
 - [x] 2.1 Contraseñas · 2.2 Tokens · 2.3 Formatos antiguos · 2.4 Revisión
