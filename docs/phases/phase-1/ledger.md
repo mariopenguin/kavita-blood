@@ -109,3 +109,4 @@ Task 4: 4.8c approved (all findings resolved at 9478c14). Review of 4.9-4.11: 1 
 Ruling: the plan was wrong. Several sessions per user, each token still single use: task-4-fixes-3.md, step 4.11c. The earlier ruling about two tabs stays for phase 2.
 Next, in this order: 4.11c, its check (4.11d), main; then 4.8d, 4.12, 4.13; then Tasks 5, 6 and 7 in parallel.
 State: no agent running, no unsaved work. Worktree task-4 is free.
+User instruction (28 Dec 2026, evening): from 23:00 the night's quota may be used up; after the weekly reset at 9:00 on 29 Dec nothing is spent until the user says so. Written in docs/PROGRESS.md, section "Cuota".

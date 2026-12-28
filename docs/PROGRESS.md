@@ -28,6 +28,11 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - **Al 90 %:** los agentes guardan lo que tengan y se paran. Se apunta aquí dónde se quedó, se guarda en GitHub y se programa la reanudación para cuando se renueve.
 - Sin datos recientes, se trabaja con un solo agente a la vez.
 
+**Excepción de Mario para la noche del 28 al 29 de diciembre de 2026** (hora de Madrid):
+- De 23:00 a 9:00 se puede gastar toda la cuota; no se aplican los límites de arriba.
+- Desde las 8:15 no se empieza nada, y antes de las 8:55 está todo guardado y parado.
+- **Desde las 9:00 no se gasta nada hasta que Mario lo diga**, aunque se haya renovado la cuota semanal.
+
 ## Fase 0. Cimientos: hecha, en `main`
 
 ## Fase 1. Base de datos, usuarios y login
