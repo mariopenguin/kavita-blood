@@ -1,0 +1,50 @@
+namespace kavita.api
+
+test "a known key is read in the asked locale" {
+    assert translate("denied", "en") == "Not allowed"
+    assert translate("denied", "es") == "No permitido"
+}
+
+test "a key missing in the locale is answered in English" {
+    assert translate("folder-unreadable", "es") == translate("folder-unreadable", "en")
+    assert translate("folder-unreadable", "es") != "folder-unreadable"
+}
+
+test "a key missing everywhere is answered with the key" {
+    assert translate("no-such-key", "es") == "no-such-key"
+    assert translate_with("no-such-{0}", "en", ["x"]) == "no-such-{0}"
+}
+
+test "an unknown or blank locale is answered in English" {
+    assert translate("denied", "xx") == "Not allowed"
+    assert translate("denied", "") == "Not allowed"
+}
+
+test "placeholders are filled by number" {
+    assert translate_with("validate-email", "en", ["bad"]) == "There was an issue validating your email: bad"
+    assert translate_with("issue-num", "en", ["#", "7"]) == "Issue #7"
+}
+
+test "a placeholder without a matching argument stays as written" {
+    assert translate("issue-num", "en") == "Issue {0}{1}"
+    assert translate_with("issue-num", "en", ["#"]) == "Issue #{1}"
+}
+
+test "a translation that lost a placeholder gives way to English" {
+    assert translate("cbl-repo-path-not-found", "it") == "{0} was not found in the CBL repository"
+    assert translate("user-already-registered", "ta") == "User is already registered as {0}"
+}
+
+test "doubled braces are one brace only when there are arguments" {
+    assert fill("{{Provider}} {0}", ["x"]) == "{Provider} x"
+    assert fill("é}} {{ {x} { {0", ["x"]) == "é} { {x} { {0"
+    assert translate_with("denied", "en", []) == "Not allowed"
+}
+
+test "every message file is reachable" {
+    let locales = ["ar", "as", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fr", "ga", "he", "hi", "hr", "hu", "id", "it", "ja", "ko", "lt", "lv", "ms", "nb_NO", "nl", "pl", "pt-PT", "pt", "pt_BR", "ru", "sk", "sl", "sv", "ta", "te", "th", "tr", "uk", "vi", "zh_Hans", "zh_Hant"]
+    assert locales.len() == 43
+    for locale in locales {
+        assert catalog_has(locale)
+    }
+}
