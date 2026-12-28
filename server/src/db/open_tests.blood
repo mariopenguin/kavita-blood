@@ -418,3 +418,94 @@ test "a refused database leaves the settings file alone" {
         assert std.sys.Fs.read_text(std.path.join(dir, "appsettings.json"))? == "{}"
     }
 }
+
+/// A disk with no room left for what SQLite writes.
+priv layer NoRoom: std.sys.Fs needs { std.sys.Fs } {
+    // Without this SQLite writes straight to the descriptor, past any layer.
+    fn native_fd(_fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> { .None }
+    fn write_at(_fd: std.os.Fd, _at: u64, _bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Other { code: std.os.ENOSPC }, "")
+    }
+    ..
+}
+
+test "a disk that fills while the database is made is named" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        provide { NoRoom } {
+            assert refusal(dir) == "full"
+        }
+        assert !names(dir)?.contains("kavita.db") && !names(dir)?.contains("kavita.db.new")
+    }
+}
+
+@derive(Copy)
+priv struct Disk {
+    backed_up: bool,
+    full: bool,
+}
+
+/// The disk fills as the database itself is opened after its backup is safely on disk, which the
+/// sync of the backup folder marks. The backup and the look at it go through.
+priv layer FullAfterBackup: std.sys.Fs needs { std.sys.Fs } {
+    let disk: std.sync.Mutex<Disk> = std.sync.Mutex.new(Disk { backed_up: false, full: false })
+
+    fn native_fd(_fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> { .None }
+
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.sync_dir_os(dir)?
+        disk.with { mut d => d.backed_up = true }
+    }
+
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with("/kavita.db") { disk.with { mut d => d.full = d.backed_up } }
+        std.sys.Fs.open(path, how)?
+    }
+
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let full = disk.with { mut d => d.full }
+        if full { fail std.sys.io(.Other { code: std.os.ENOSPC }, "") }
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    ..
+}
+
+test "a disk that fills while the settings rows are written is named" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        std.sys.write_text(std.path.join(dir, "appsettings.json"), "{\"Port\":6000}")?
+        provide { FullAfterBackup } {
+            assert refusal(dir) == "full"
+        }
+        // The backup was made and kept: the failure came after it.
+        assert names(std.path.join(dir, "backups"))?.len() == 1
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            assert setting(4)? == "5000"
+        }
+    }
+}
+
+test "the second name a crash left on a new database is removed, but only under the lock" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        let db = std.path.join(dir, "kavita.db")
+        // What a crash between the hard link and the removal of the first name leaves.
+        std.sys.Fs.link_os(std.path.OsPath.from_str(db), std.path.OsPath.from_str("$db.new"))?
+        let held = std.sys.Fs.lock_path(db)?
+        let got = try prepare_within(dir, NO_WAIT_MS)
+        std.sys.Fs.Lock.release(move held)
+        assert got is .Err(DbRefused.InUse)
+        assert std.sys.Fs.exists("$db.new")?
+        prepare(dir)?
+        assert !std.sys.Fs.exists("$db.new")?
+        assert std.sys.Fs.exists(db)?
+    }
+}

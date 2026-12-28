@@ -41,7 +41,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.6 Actualizar puerto y carpetas al arrancar
 - [x] 1.7 Segunda revisión
 - [x] 1.8 No perder copias antiguas si el servidor se reinicia en bucle
-- [ ] 1.9 Mensajes claros con el disco lleno y limpieza de restos
+- [x] 1.9 Mensajes claros con el disco lleno y limpieza de restos
 - [ ] 1.10 Comprobar esas correcciones
 
 **2. Contraseñas y sesiones**

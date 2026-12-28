@@ -60,3 +60,20 @@ test "a listen failure names the address and port" {
         assert said.starts_with("cannot listen on 127.0.0.1:47613: ")
     }
 }
+
+test "a database that cannot be opened is named, not left to a bare failure" {
+    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
+        let t = std.r#test.TempDir.with_prefix("main")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        let settings = load_settings(dir)?
+        let .Some(address) = listen_address("127.0.0.1", 47614) else { assert false; return }
+        // A folder where the file should be cannot be opened as a database.
+        let db = std.path.join(dir, "backups")
+        match serve(settings, db, address) {
+            .Ok(_) => assert false,
+            .Err(message) => assert message.starts_with("cannot open $db: "),
+        }
+    }
+}

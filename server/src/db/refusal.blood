@@ -24,7 +24,7 @@ pub fn refusal_text(refused: DbRefused, dir: str) -> str {
         .Io => "cannot read or write in $dir",
         .InUse => "$db is in use. Stop the other server, or wait for it to finish starting",
         .Leftover { name } => "${std.path.join(dir, name)} is left over without $db and was not touched. It may hold data: restore the database it belongs to, or move it away",
-        .Full => "no room left on the disk to check or make $db, which was left untouched",
+        .Full => "no room left on the disk to check, make or update $db, which was left as it was",
         .TooLarge => "$db was left untouched: it is beyond what this server can read",
         .Settings { why } => kavita.settings_refusal_text(why, dir),
     }
@@ -42,6 +42,5 @@ priv fn refusal_of(e: bsqlite.Error) -> DbRefused {
 }
 
 priv fn refusal_of_io(kind: std.sys.IoKind) -> DbRefused {
-    if kind is .Other { code } && code == std.os.ENOSPC { return .Full }
-    .Io
+    if no_room(kind) { .Full } else { .Io }
 }

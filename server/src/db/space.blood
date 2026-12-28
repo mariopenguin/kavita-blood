@@ -1,0 +1,66 @@
+/// Notices a full disk while SQLite writes, which `sql` reports like damage.
+namespace kavita.db
+
+priv shareable service DiskSpace {
+    fn found_full()
+    fn ran_out() -> bool
+}
+
+@derive(Copy)
+priv struct Writes {
+    ran_out: bool,
+}
+
+priv layer DiskNotes: DiskSpace {
+    let writes: std.sync.Mutex<Writes> = std.sync.Mutex.new(Writes { ran_out: false })
+
+    fn found_full() { writes.with { mut w => w.ran_out = true } }
+    fn ran_out() -> bool { writes.with { mut w => w.ran_out } }
+}
+
+/// Passes everything on, and notes whether a write found no room.
+priv layer DiskWatch: std.sys.Fs needs { std.sys.Fs, DiskSpace } {
+    // SQLite writes straight to a native descriptor, where no layer would see it fail.
+    fn native_fd(_fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> { .None }
+
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        match try std.sys.Fs.write_at(fd, at, bytes) {
+            .Ok(written) => written,
+            .Err(e) => {
+                if no_room(e.kind) { DiskSpace.found_full() }
+                fail e
+            },
+        }
+    }
+
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        match try std.sys.Fs.truncate(fd, len) {
+            .Ok(_) => (),
+            .Err(e) => {
+                if no_room(e.kind) { DiskSpace.found_full() }
+                fail e
+            },
+        }
+    }
+
+    // Some filesystems only find out there is no room when the data is flushed.
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        match try std.sys.Fs.sync(fd, how) {
+            .Ok(_) => (),
+            .Err(e) => {
+                if no_room(e.kind) { DiskSpace.found_full() }
+                fail e
+            },
+        }
+    }
+    ..
+}
+
+priv fn no_room(kind: std.sys.IoKind) -> bool {
+    kind is .Other { code } && code == std.os.ENOSPC
+}
+
+/// Why writing through `sql` failed, as far as the watch can tell.
+priv fn write_refusal() -> DbRefused needs { DiskSpace } {
+    if DiskSpace.ran_out() { .Full } else { .Io }
+}

@@ -16,6 +16,8 @@ blood run kavita.main                              # http://127.0.0.1:5000
 tools/compare/run.sh tests/scenarios/phase0.json   # compara con el Kavita original
 ```
 
+Antes de que este servidor abra una base de datos del Kavita original, detén el Kavita original.
+
 ## Seguridad
 
 Blood es pre-alpha y su criptografía no está auditada. Úsalo solo en una red de confianza y con copias de tus datos.
