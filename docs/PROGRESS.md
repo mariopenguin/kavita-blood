@@ -46,7 +46,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.11 Copias ilegibles o con fecha futura, y no borrar archivos ajenos
 - [x] 1.12 Comprobar la 1.11
 - [x] 1.13 Arrancar también con copias antiguas protegidas contra escritura
-- [ ] 1.14 Comprobar la 1.13
+- [x] 1.14 Comprobar la 1.13
 
 **2. Contraseñas y sesiones**
 - [x] 2.1 Contraseñas · 2.2 Tokens · 2.3 Formatos antiguos · 2.4 Revisión
@@ -64,6 +64,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.3 Comparar esas filas con las que crea el original
 - [x] 4.4 JSON del usuario
 - [x] 4.5a Leer el cuerpo de una petición como el original (400 y 415)
+- [ ] 4.5b Revisión de 4.1 a 4.5, para poder avanzar `main`
 - [x] 4.5 `admin/exists` y `register`, también con dos registros a la vez
 - [ ] 4.6 `login`: correcto, incorrecto y usuario inexistente
 - [ ] 4.7 Bloqueo tras 5 fallos

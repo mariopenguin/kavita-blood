@@ -80,3 +80,8 @@ Task 1: fix round 3/5 done (3347cf1, 76a4437, d343e59, ad5a9ff), 161/161 tests; 
 Deferred minors: pruning trusts the backup's name pattern; without hard links the rename fallback could overwrite a kavita.db that the original creates in that instant.
 Task 1: re-review 3: items 2 and 3 resolved, item 1 partly (a write-protected identical backup still refuses the start). Fix round 4/5: task-1-fixes-4.md, step 1.13.
 Ruling: round 4 goes to a fresh implementer, still on Sonnet — the cause and the fix are fully specified, so the stuck-implementer escalation does not apply — costs round 5 if wrong.
+Task 1: fix round 4/5 done (6fdffbe), 167/167 tests; scoped re-review running (step 1.14).
+Lint on 98d2554: 3 known findings in native, 1 unwired_export (user_by_email, waits for Task 6).
+Ruling: the development branch already holds sign-in steps next to Tasks 1-3, so main cannot take one without the other by fast-forward. Steps 4.1-4.5 are reviewed on their own now (4.5b); main then moves to the newest commit whose whole content is reviewed. From here on, review every four or five steps — costs a few more small reviews if wrong.
+Task 1: complete (commits 5021d6c..6fdffbe, scoped re-review 4 approved). Deferred minors, for the final review of the phase:
+- a kill while a backup is being copied leaves an unchecked copy under a normal backup name, which pruning counts; such copies can add up. Fix for both: copy under a temporary name, rename once accepted, clear leftovers under the lock.
