@@ -605,5 +605,86 @@
   "headers": {
    "Content-Type": "application/json"
   }
+ },
+ {
+  "name": "lockout: wrong 1",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: wrong 2",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: wrong 3",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: wrong 4",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: wrong 5",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: right password while locked",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: wrong password while locked",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"wrong!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: api key while locked",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\":\"\",\"password\":\"\",\"apiKey\":\"{apiKey}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "lockout: unknown name meanwhile",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\": \"nobody\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
  }
 ]

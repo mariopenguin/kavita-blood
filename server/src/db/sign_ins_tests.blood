@@ -1,0 +1,51 @@
+namespace kavita.db
+
+priv fn settle_once(db: str, user: i64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    provide { sql.sqlite.Open(db, .{}) } {
+        settle_attempt(user, false)? is .Wrong
+    }
+}
+
+priv fn failures(user: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT AccessFailedCount FROM AspNetUsers WHERE Id = $user".scalar<i64>()?
+}
+
+test "wrong attempts that arrive together are all counted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("sign-ins")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        let db = std.path.join(dir, "kavita.db")
+        provide { sql.sqlite.Open(db, .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            for _ in 0..20 {
+                scope {
+                    let a = fork { (settle_once(db, kim) ?? false) && (settle_once(db, kim) ?? false) }
+                    let b = fork { (settle_once(db, kim) ?? false) && (settle_once(db, kim) ?? false) }
+                    let (first, second) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
+                    assert first && second
+                }
+                assert failures(kim)? == 4
+                let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0".exec()?
+            }
+        }
+    }
+}
+
+test "a right password that loses the race to a lockout is told no more than a wrong one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("sign-ins")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnd = '2999-01-01 00:00:00+00:00', AccessFailedCount = 3 WHERE Id = $kim".exec()?
+            assert settle_attempt(kim, true)? is .Locked
+            assert failures(kim)? == 3
+        }
+    }
+}

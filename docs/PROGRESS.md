@@ -67,7 +67,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 4.5b Revisión de 4.1 a 4.5, para poder avanzar `main`
 - [x] 4.5 `admin/exists` y `register`, también con dos registros a la vez
 - [x] 4.6 `login`: correcto, incorrecto y usuario inexistente
-- [ ] 4.7 Bloqueo tras 5 fallos
+- [x] 4.7 Bloqueo tras 5 fallos
 - [ ] 4.8 Actualizar al entrar las contraseñas con formato antiguo
 - [ ] 4.9 Guardar, usar una sola vez y caducar el token de renovación
 - [ ] 4.10 `refresh-token` y `refresh-account`
