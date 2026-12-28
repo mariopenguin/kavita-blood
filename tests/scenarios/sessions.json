@@ -1,0 +1,145 @@
+[
+ {
+  "name": "register",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": {
+   "username": "kim",
+   "password": "Passw0rd!",
+   "email": "kim@example.com"
+  },
+  "save": {
+   "regt": "token",
+   "regr": "refreshToken"
+  }
+ },
+ {
+  "name": "device A signs in",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": {
+   "username": "kim",
+   "password": "Passw0rd!"
+  },
+  "save": {
+   "at": "token",
+   "ar": "refreshToken"
+  }
+ },
+ {
+  "name": "device B signs in",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": {
+   "username": "kim",
+   "password": "Passw0rd!"
+  },
+  "save": {
+   "bt": "token",
+   "br": "refreshToken"
+  }
+ },
+ {
+  "name": "A renews after B signed in",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{at}",
+   "refreshToken": "{ar}"
+  },
+  "save": {
+   "a1t": "token",
+   "a1r": "refreshToken"
+  }
+ },
+ {
+  "name": "B renews after A renewed",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{bt}",
+   "refreshToken": "{br}"
+  },
+  "save": {
+   "b1t": "token",
+   "b1r": "refreshToken"
+  }
+ },
+ {
+  "name": "A renews again",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{a1t}",
+   "refreshToken": "{a1r}"
+  },
+  "save": {
+   "a2t": "token",
+   "a2r": "refreshToken"
+  }
+ },
+ {
+  "name": "the pair from registering still renews",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{regt}",
+   "refreshToken": "{regr}"
+  },
+  "save": {
+   "reg1t": "token",
+   "reg1r": "refreshToken"
+  }
+ },
+ {
+  "name": "refresh-account by B",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "Authorization": "Bearer {b1t}"
+  },
+  "save": {
+   "ct": "token",
+   "cr": "refreshToken"
+  }
+ },
+ {
+  "name": "B's old pair renews after refresh-account",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{b1t}",
+   "refreshToken": "{b1r}"
+  },
+  "save": {
+   "b2t": "token",
+   "b2r": "refreshToken"
+  }
+ },
+ {
+  "name": "the pair from refresh-account renews",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{ct}",
+   "refreshToken": "{cr}"
+  },
+  "save": {
+   "c1t": "token",
+   "c1r": "refreshToken"
+  }
+ },
+ {
+  "name": "A renews after all of it",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": {
+   "token": "{a2t}",
+   "refreshToken": "{a2r}"
+  },
+  "save": {
+   "a3t": "token",
+   "a3r": "refreshToken"
+  }
+ }
+]

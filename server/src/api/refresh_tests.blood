@@ -122,7 +122,8 @@ test "refresh-account answers a signed-in user with new tokens" {
             assert text.starts_with(r#"{"id":1,"oidcId":null,"username":"Kim","#)
             let second = held(res)?
             assert second.refresh != first.refresh
-            assert said(renew(renew_body(first.token, first.refresh)))? == INVALID
+            // The other session is left alone.
+            assert renew(renew_body(first.token, first.refresh)).status == 200
             assert renew(renew_body(second.token, second.refresh)).status == 200
 
             // With the single sign-on cookie the original sends no tokens, and keeps the one stored.
@@ -132,6 +133,35 @@ test "refresh-account answers a signed-in user with new tokens" {
             assert stored_of(kim)? == stored
 
             assert http.call_exchange(http.TestReq.get("/api/account/refresh-account")).status == 401
+        }
+    }
+}
+
+test "two devices stay signed in until the security stamp changes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let phone = held(login_body(named("Kim", "Passw0rd!")))?
+            let desk = held(login_body(named("Kim", "Passw0rd!")))?
+            for _ in 0..3 {
+                let res = renew(renew_body(phone.token, phone.refresh))
+                assert res.status == 200
+                let next = held(res)?
+                assert said(renew(renew_body(phone.token, phone.refresh)))? == INVALID
+                phone = next
+                let res = renew(renew_body(desk.token, desk.refresh))
+                assert res.status == 200
+                desk = held(res)?
+            }
+
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'NEWSTAMP' WHERE Id = $kim".exec()?
+            assert said(renew(renew_body(phone.token, phone.refresh)))? == INVALID
+            assert said(renew(renew_body(desk.token, desk.refresh)))? == INVALID
         }
     }
 }

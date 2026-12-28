@@ -23,12 +23,10 @@ test "a refresh token is kept as its hash, used once, and lasts thirty days" {
             let ann = create_user("Ann", "ann@x", "h", roles)?
             assert !used(kim, "one", "two", ISSUED)?
 
-            store_refresh_token(kim, "first", ISSUED)?
             store_refresh_token(kim, "one", ISSUED)?
             assert stored_value(kim)? == kavita.auth.stored_refresh_token("one", ISSUED)
             assert !stored_value(kim)?.contains("one")
 
-            assert !used(kim, "first", "x", ISSUED)?
             assert !used(kim, "", "x", ISSUED)?
             assert !used(ann, "one", "x", ISSUED)?
             assert used(kim, "one", "two", ISSUED + 5)?
@@ -71,6 +69,105 @@ test "of two uses of one refresh token at once exactly one succeeds" {
                     let (first, second) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
                     assert "$first $second" == "won lost" || "$first $second" == "lost won"
                 }
+            }
+        }
+    }
+}
+
+priv fn entry(token: str, now: i64) -> str {
+    kavita.auth.stored_refresh_token(token, now)
+}
+
+priv fn put_value(user: i64, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUserTokens SET Value = $value WHERE UserId = $user".exec()?
+}
+
+test "each session of a user has its own entry, and a use replaces only that one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            store_refresh_token(kim, "phone0", ISSUED)?
+            store_refresh_token(kim, "desk0", ISSUED + 1)?
+            assert stored_value(kim)? == "${entry("phone0", ISSUED)};${entry("desk0", ISSUED + 1)}"
+
+            for round in 0..4 {
+                let next = round + 1
+                assert used(kim, "phone$round", "phone$next", ISSUED + 10)?
+                assert !used(kim, "phone$round", "again", ISSUED + 10)?
+                assert used(kim, "desk$round", "desk$next", ISSUED + 10)?
+            }
+            assert stored_value(kim)? == "${entry("phone4", ISSUED + 10)};${entry("desk4", ISSUED + 10)}"
+        }
+    }
+}
+
+test "the twenty-first session drops the oldest, and a write drops the expired" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            for i in 0..21 {
+                store_refresh_token(kim, "token$i", ISSUED + i.to_i64())?
+            }
+            assert stored_value(kim)?.split(";").len() == 20
+            assert !used(kim, "token0", "x", ISSUED + 30)?
+            assert used(kim, "token1", "new1", ISSUED + 30)?
+            assert used(kim, "token20", "new20", ISSUED + 30)?
+            assert stored_value(kim)?.split(";").len() == 20
+
+            put_value(kim, "${entry("old", ISSUED - THIRTY_DAYS - 1)};${entry("edge", ISSUED - THIRTY_DAYS)}")?
+            store_refresh_token(kim, "fresh", ISSUED)?
+            assert stored_value(kim)? == "${entry("edge", ISSUED - THIRTY_DAYS)};${entry("fresh", ISSUED)}"
+            assert used(kim, "fresh", "next", ISSUED + 1)?
+            assert stored_value(kim)? == entry("next", ISSUED + 1)
+        }
+    }
+}
+
+test "a damaged value is refused, and the next write leaves only what reads" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            store_refresh_token(kim, "one", ISSUED)?
+            let good = entry("one", ISSUED)
+            let long = ";:é".repeat(100_000)
+            let damaged: Vec<str> = ["", ";", ";;;", ":", "a:b", "$ISSUED", "$ISSUED:", "$ISSUED:short", "é:é", "9223372036854775807:${"A".repeat(44)}", "99999999999999999999:${"A".repeat(44)}", "$good:x", "x$good", long]
+            for value in damaged {
+                put_value(kim, value.clone())?
+                assert !used(kim, "one", "two", ISSUED)?
+                store_refresh_token(kim, "fresh", ISSUED)?
+                assert stored_value(kim)? == entry("fresh", ISSUED)
+            }
+            // A readable entry among damaged ones is still good.
+            put_value(kim, ";junk;$good;é:")?
+            assert used(kim, "one", "two", ISSUED)?
+            assert stored_value(kim)? == entry("two", ISSUED)
+
+            // Neither text that is not UTF-8 nor something that is not text.
+            for odd in 0..4 {
+                let _ = match odd {
+                    0 => sql"UPDATE AspNetUserTokens SET Value = CAST(X'FF3AC3' AS TEXT)".exec()?,
+                    1 => sql"UPDATE AspNetUserTokens SET Value = X'00FF'".exec()?,
+                    2 => sql"UPDATE AspNetUserTokens SET Value = NULL".exec()?,
+                    _ => sql"UPDATE AspNetUserTokens SET Value = 12".exec()?,
+                }
+                assert !used(kim, "one", "two", ISSUED)?
+                store_refresh_token(kim, "fresh", ISSUED)?
+                assert stored_value(kim)? == entry("fresh", ISSUED)
             }
         }
     }

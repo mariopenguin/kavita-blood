@@ -171,6 +171,21 @@ Commands, from the worktree:
 - Comparator: 123/123 equal.
 - Concern: `oidc-authenticated` and the cookie rule of `refresh-account` assume no single sign-on.
 
+## Several sessions (4.11c)
+- `AspNetUserTokens.Value` holds one `<issued>:<SHA-256>` per session, joined by `;`, oldest first, in the
+  same row. A single entry, as stored until now, reads as before.
+- Sign-in, registration and `refresh-account` add one; a renewal replaces only its own, in the write
+  transaction that checks it. Every write drops expired and unreadable entries and keeps the newest 20.
+- Quirk: the SQL driver fails `sql.Error` on TEXT that is not UTF-8, which would have failed every sign-in
+  of that user. The value is read as a blob and decoded here; if it does not decode it holds no session.
+- Seen failing first: two devices renewing in turns (API and db), `refresh-account` leaving the other
+  session, the 21st session, expiry, damaged values. The two-at-once test already existed and still passes.
+- Compare: `tools/compare/compare.py tests/scenarios/sessions.json` with the original on 5015 and this
+  server on 5011: 11/11 equal, every step 200 on both.
+- `login_tests.blood` also asserted the old behaviour (the last token only); it now asserts both entries.
+- A new security stamp still refuses every renewal. The old entries stay in the row, unusable without an
+  access token of the new stamp, until they expire or are pushed out.
+
 ## Password checks in workers (4.8d)
 
 ### What Blood 0.0.25 offers
@@ -200,7 +215,7 @@ Read: `docs/guide/concurrency.md` and `traps.md`, `pkg/http/server/worker.blood`
   "locked out".
 - Rehash: the update is conditional on the hash that was checked, so a second one writes nothing.
 - First admin: looked for in the writing transaction, tested with two threads (4.5). Nothing to change.
-- Refresh token: one upsert per sign-in, so of two at once the last wins, as before (4.11c's area).
+- Refresh tokens: added inside a write transaction since 4.11c, so of two sign-ins at once both stay.
 - The rest of sign-in and registration keeps no state between requests; log lines are one write each.
 - Left: a sign-in can read the user just before another's rehash renews the security stamp, and its
   access token is then refused at once; the client renews it as it would any refused token.

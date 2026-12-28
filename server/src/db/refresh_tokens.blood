@@ -1,32 +1,59 @@
-/// The refresh token of a user, where ASP.NET Identity keeps it: one row per user, holding only
-/// what `kavita.auth.stored_refresh_token` makes of it.
+/// The refresh tokens of a user, where ASP.NET Identity keeps one: a row per user, holding what
+/// `kavita.auth.stored_refresh_token` makes of each session's token, the oldest first.
 namespace kavita.db
 
 priv const PROVIDER: str = "RefreshTokenProvider"
 priv const NAME: str = "RefreshToken"
+priv const SEPARATOR: str = ";"
+priv const MAX_SESSIONS: u64 = 20
 
-/// Puts `token`, issued at `now` (Unix seconds), in place of the one the user had.
+/// Adds a session with `token`, issued at `now` (Unix seconds).
 pub fn store_refresh_token(user_id: i64, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
-    let value = kavita.auth.stored_refresh_token(token, now)
-    let provider = PROVIDER
-    let name = NAME
-    let _ = sql"INSERT INTO AspNetUserTokens (UserId, LoginProvider, Name, Value) VALUES ($user_id, $provider, $name, $value) ON CONFLICT (UserId, LoginProvider, Name) DO UPDATE SET Value = excluded.Value".exec()?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            let entries = live_entries(user_id, now)?
+            keep_entries(user_id, move entries, token, now)?
+        }
+    })?
 }
 
-/// Replaces the user's token with `replacement` if `presented` is that token and is still good
-/// at `now`. It is checked and replaced in one write transaction, so it can be used only once.
+/// Replaces the session whose token is `presented`, if it is still good at `now`, with one for
+/// `replacement`; the others stay. It is checked and replaced in one write transaction, so a
+/// token can be used only once.
 pub fn use_refresh_token(user_id: i64, presented: str, replacement: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> bool {
         provide { sql.InTx(tx.id()) } {
-            let provider = PROVIDER
-            let name = NAME
-            let stored = sql"SELECT COALESCE(Value, '') FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".scalar_opt<str>()? ?? ""
-            if kavita.auth.refresh_token_matches(stored, presented, now) {
-                store_refresh_token(user_id, replacement, now)?
+            let entries = live_entries(user_id, now)?
+            let held = entries.len()
+            entries.retain { entry => !kavita.auth.refresh_token_matches(entry, presented, now) }
+            if entries.len() < held {
+                keep_entries(user_id, move entries, replacement, now)?
                 true
             } else {
                 false
             }
         }
     })?
+}
+
+/// The stored entries that read and have not expired. A value that is not UTF-8 holds none.
+priv fn live_entries(user_id: i64, now: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let provider = PROVIDER
+    let name = NAME
+    // Read as bytes: as text, one damaged byte would fail every sign-in of the user.
+    let bytes = sql"SELECT COALESCE(CAST(Value AS BLOB), X'') FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".scalar_opt<Vec<u8>>()? ?? []
+    let stored = std.text.from_utf8(bytes) ?? ""
+    let entries = stored.split(SEPARATOR)
+    entries.retain { entry => kavita.auth.refresh_token_live(entry, now) }
+    entries
+}
+
+/// Stores `entries` and a new one for `token`, dropping the oldest beyond `MAX_SESSIONS`.
+priv fn keep_entries(user_id: i64, move entries: Vec<str>, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
+    entries.push(kavita.auth.stored_refresh_token(token, now))
+    let first = if entries.len() > MAX_SESSIONS { entries.len() - MAX_SESSIONS } else { 0 }
+    let value = std.text.join(entries.slice(first, entries.len()), SEPARATOR)
+    let provider = PROVIDER
+    let name = NAME
+    let _ = sql"INSERT INTO AspNetUserTokens (UserId, LoginProvider, Name, Value) VALUES ($user_id, $provider, $name, $value) ON CONFLICT (UserId, LoginProvider, Name) DO UPDATE SET Value = excluded.Value".exec()?
 }

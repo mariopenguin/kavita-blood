@@ -1,0 +1,96 @@
+/// What saving a user's preferences reads and writes. Callers run these in one write
+/// transaction.
+namespace kavita.db
+
+/// The parts of the stored row that decide what may be saved.
+@derive(Copy, sql.Row)
+pub struct SavedPreferences {
+    pub id: i64,
+    pub theme_id: Option<i64>,
+    pub has_kobo: bool,
+}
+
+pub fn saved_preferences(user_id: i64) -> Option<SavedPreferences> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Id AS id, ThemeId AS theme_id, KoboSyncPreferences IS NOT NULL AS has_kobo FROM AppUserPreferences WHERE AppUserId = $user_id ORDER BY Id LIMIT 1".query_opt<SavedPreferences>()?
+}
+
+/// The libraries the user has been given.
+pub fn library_ids(user_id: i64) -> Set<i64> needs { sql.Db } fails { sql.Error } {
+    let out = Set.new<i64>()
+    for row in sql"SELECT LibrariesId AS id FROM AppUserLibrary WHERE AppUsersId = $user_id".query_as<IdRow>()? { let _ = out.insert(row.id) }
+    out
+}
+
+/// The collections the user sees: their own and the promoted ones.
+pub fn collection_ids(user_id: i64) -> Set<i64> needs { sql.Db } fails { sql.Error } {
+    let out = Set.new<i64>()
+    for row in sql"SELECT Id AS id FROM AppUserCollection WHERE AppUserId = $user_id OR Promoted = 1".query_as<IdRow>()? { let _ = out.insert(row.id) }
+    out
+}
+
+/// The reading lists the user sees: their own and the promoted ones.
+pub fn reading_list_ids(user_id: i64) -> Set<i64> needs { sql.Db } fails { sql.Error } {
+    let out = Set.new<i64>()
+    for row in sql"SELECT Id AS id FROM ReadingList WHERE AppUserId = $user_id OR Promoted = 1".query_as<IdRow>()? { let _ = out.insert(row.id) }
+    out
+}
+
+@derive(Copy, sql.Row)
+priv struct IdRow {
+    id: i64,
+}
+
+/// The theme asked for, or the default one when there is none with that id.
+pub fn theme_to_use(id: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Id FROM SiteTheme WHERE Id = $id OR IsDefault = 1 ORDER BY Id <> $id, Id LIMIT 1".scalar_opt<i64>()?
+}
+
+/// The columns a save writes. A `.None` theme or locale stays as it is.
+pub struct PreferencesUpdate {
+    pub theme_id: Option<i64>,
+    pub global_page_layout_mode: i64,
+    pub blur_unread_summaries: bool,
+    pub prompt_for_download_size: bool,
+    pub no_transitions: bool,
+    pub collapse_series_relationships: bool,
+    pub locale: Option<str>,
+    pub color_scape_enabled: bool,
+    pub data_saver: bool,
+    pub prompt_for_rereads_after: i64,
+    pub on_deck_progress_days: i64,
+    pub on_deck_update_days: i64,
+    pub custom_key_binds: str,
+    pub book_reader_highlight_slots: str,
+    pub social_preferences: str,
+    pub opds_preferences: str,
+    pub kobo_sync_preferences: str,
+}
+
+pub fn write_preferences(row_id: i64, update: PreferencesUpdate) needs { sql.Db } fails { sql.Error } {
+    let layout = update.global_page_layout_mode
+    let blur = update.blur_unread_summaries
+    let prompt = update.prompt_for_download_size
+    let still = update.no_transitions
+    let collapse = update.collapse_series_relationships
+    let scape = update.color_scape_enabled
+    let saver = update.data_saver
+    let rereads = update.prompt_for_rereads_after
+    let progress = update.on_deck_progress_days
+    let updated = update.on_deck_update_days
+    let binds = update.custom_key_binds.clone()
+    let slots = update.book_reader_highlight_slots.clone()
+    let social = update.social_preferences.clone()
+    let opds = update.opds_preferences.clone()
+    let kobo = update.kobo_sync_preferences.clone()
+    let theme = update.theme_id
+    let locale = update.locale.clone()
+    let _ = sql"""
+        UPDATE AppUserPreferences SET GlobalPageLayoutMode = $layout, BlurUnreadSummaries = $blur,
+            PromptForDownloadSize = $prompt, NoTransitions = $still, CollapseSeriesRelationships = $collapse,
+            ColorScapeEnabled = $scape, DataSaver = $saver, PromptForRereadsAfter = $rereads,
+            OnDeckProgressDays = $progress, OnDeckUpdateDays = $updated, CustomKeyBinds = $binds,
+            BookReaderHighlightSlots = $slots, SocialPreferences = $social, OpdsPreferences = $opds,
+            KoboSyncPreferences = $kobo, ThemeId = COALESCE($theme, ThemeId), Locale = COALESCE($locale, Locale)
+        WHERE Id = $row_id
+        """.exec()?
+}

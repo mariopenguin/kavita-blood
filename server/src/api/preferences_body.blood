@@ -1,0 +1,639 @@
+/// The body of `update-preferences`, read as ASP.NET binds it to `UserPreferencesDto`, and
+/// written again in the two forms the original uses: its answer and its text columns.
+namespace kavita.api
+
+priv const PREFERENCES_DTO: str = "Kavita.Models.DTOs.UserPreferencesDto"
+priv const PREFERENCES_PARAM: str = "preferencesDto"
+
+/// What a place in the body holds.
+@derive(Copy)
+pub enum Kind {
+    Root,
+    Theme,
+    Slots,
+    Slot,
+    Color,
+    KeyBinds,
+    KeyList,
+    KeyBind,
+    Texts,
+    Social,
+    SocialIds,
+    Opds,
+    Kobo,
+    KoboIds,
+    Flag,
+    Int,
+    Float,
+    Text,
+    Layout,
+    AgeRating,
+    Provider,
+}
+
+/// A value of the body. `Object` holds one value for each of its kind's `fields`, `Dict` the
+/// key binds by the name of their target, and `Number` a `float` already written.
+pub enum Value {
+    Null,
+    Flag(bool),
+    Int(i64),
+    Number(str),
+    Text(str),
+    List(Vec<Value>),
+    Object(Vec<Value>),
+    Dict(Vec<(str, Value)>),
+}
+
+/// A property of one of the original's classes, under the name it is stored with.
+priv struct Field {
+    name: str,
+    kind: Kind,
+    default: Value,
+    required: bool,
+}
+
+priv fn field(name: str, kind: Kind, default: Value) -> Field {
+    Field { name: name.clone(), kind, default: default.clone(), required: false }
+}
+
+priv fn needed(name: str, kind: Kind) -> Field {
+    Field { name: name.clone(), kind, default: .Null, required: true }
+}
+
+/// The properties a body can set, in the order the original writes them. The computed
+/// `Selector` and `HasManagedCollection` are not among them.
+priv fn fields(kind: Kind) -> Vec<Field> {
+    match kind {
+        .Root => [
+            field("Theme", .Theme, .Null),
+            field("GlobalPageLayoutMode", .Layout, .Int(0)),
+            field("BlurUnreadSummaries", .Flag, .Flag(false)),
+            field("PromptForDownloadSize", .Flag, .Flag(true)),
+            field("NoTransitions", .Flag, .Flag(false)),
+            field("CollapseSeriesRelationships", .Flag, .Flag(false)),
+            field("Locale", .Text, .Null),
+            field("ColorScapeEnabled", .Flag, .Flag(true)),
+            field("DataSaver", .Flag, .Flag(false)),
+            field("PromptForRereadsAfter", .Int, .Int(0)),
+            field("OnDeckProgressDays", .Int, .Int(0)),
+            field("OnDeckUpdateDays", .Int, .Int(0)),
+            field("CustomKeyBinds", .KeyBinds, .Dict([])),
+            field("AniListScrobblingEnabled", .Flag, .Flag(false)),
+            field("WantToReadSync", .Flag, .Flag(false)),
+            field("BookReaderHighlightSlots", .Slots, .Null),
+            field("SocialPreferences", .Social, defaults_of(.Social)),
+            field("OpdsPreferences", .Opds, defaults_of(.Opds)),
+            field("KoboSyncPreferences", .Kobo, defaults_of(.Kobo)),
+        ],
+        .Theme => [
+            field("Id", .Int, .Int(0)),
+            needed("Name", .Text),
+            needed("NormalizedName", .Text),
+            needed("FileName", .Text),
+            field("IsDefault", .Flag, .Flag(false)),
+            field("Provider", .Provider, .Int(0)),
+            field("PreviewUrls", .Texts, .Null),
+            field("Description", .Text, .Null),
+            field("Author", .Text, .Null),
+            field("CompatibleVersion", .Text, .Null),
+        ],
+        .Slot => [
+            field("Id", .Int, .Int(0)),
+            field("SlotNumber", .Int, .Int(0)),
+            field("Color", .Color, defaults_of(.Color)),
+        ],
+        .Color => [
+            field("R", .Int, .Int(0)),
+            field("G", .Int, .Int(0)),
+            field("B", .Int, .Int(0)),
+            field("A", .Float, .Number("0")),
+        ],
+        .KeyBind => [
+            needed("Key", .Text),
+            field("Control", .Flag, .Flag(false)),
+            field("Shift", .Flag, .Flag(false)),
+            field("Meta", .Flag, .Flag(false)),
+            field("Alt", .Flag, .Flag(false)),
+            field("ControllerSequence", .Texts, .Null),
+        ],
+        .Social => [
+            field("ShareReviews", .Flag, .Flag(false)),
+            field("ShareAnnotations", .Flag, .Flag(false)),
+            field("ViewOtherAnnotations", .Flag, .Flag(false)),
+            field("SocialLibraries", .SocialIds, .List([])),
+            field("SocialMaxAgeRating", .AgeRating, .Int(-1)),
+            field("SocialIncludeUnknowns", .Flag, .Flag(true)),
+            field("ShareProfile", .Flag, .Flag(false)),
+        ],
+        .Opds => [
+            field("EmbedProgressIndicator", .Flag, .Flag(true)),
+            field("IncludeContinueFrom", .Flag, .Flag(true)),
+        ],
+        .Kobo => [
+            field("SyncItemLimit", .Int, .Int(100)),
+            field("ForwardToKoboStore", .Flag, .Flag(true)),
+            field("CreateOnDeckCollection", .Flag, .Flag(true)),
+            field("LibrarySyncEnabled", .Flag, .Flag(false)),
+            field("SyncLibraries", .KoboIds, .List([])),
+            field("ReadingListSyncEnabled", .Flag, .Flag(false)),
+            field("SyncReadingLists", .KoboIds, .List([])),
+            field("CollectionSyncEnabled", .Flag, .Flag(false)),
+            field("SyncCollections", .KoboIds, .List([])),
+            field("ManagedCollection", .Int, .Int(0)),
+        ],
+        _ => [],
+    }
+}
+
+priv fn defaults_of(kind: Kind) -> Value {
+    let values: Vec<Value> = []
+    for one in fields(kind) { values.push(one.default.clone()) }
+    .Object(move values)
+}
+
+/// The original's name for the type, as its refusals give it.
+priv fn type_name(kind: Kind) -> str {
+    let name = match kind {
+        .Root => PREFERENCES_DTO,
+        .Theme => "Kavita.Models.DTOs.Theme.SiteThemeDto",
+        .Slots => "System.Collections.Generic.List`1[Kavita.Models.Entities.HighlightSlot]",
+        .Slot => "Kavita.Models.Entities.HighlightSlot",
+        .Color => "Kavita.Models.Entities.RgbaColor",
+        .KeyBinds => "System.Collections.Generic.Dictionary`2[Kavita.Models.Entities.Enums.UserPreferences.KeyBindTarget,System.Collections.Generic.IList`1[Kavita.Models.Entities.Enums.UserPreferences.KeyBind]]",
+        .KeyList => "System.Collections.Generic.IList`1[Kavita.Models.Entities.Enums.UserPreferences.KeyBind]",
+        .KeyBind => "Kavita.Models.Entities.Enums.UserPreferences.KeyBind",
+        .Texts => "System.Collections.Generic.IList`1[System.String]",
+        .Social => "Kavita.Models.Entities.Enums.UserPreferences.AppUserSocialPreferences",
+        .SocialIds => "System.Collections.Generic.IList`1[System.Int32]",
+        .Opds => "Kavita.Models.Entities.Enums.UserPreferences.AppUserOpdsPreferences",
+        .Kobo => "Kavita.Models.Entities.User.AppUserKoboSyncPreferences",
+        .KoboIds => "System.Collections.Generic.List`1[System.Int32]",
+        .Flag => "System.Boolean",
+        .Int => "System.Int32",
+        .Float => "System.Single",
+        .Text => "System.String",
+        .Layout => "Kavita.Models.Entities.Enums.UserPreferences.PageLayoutMode",
+        .AgeRating => "Kavita.Models.Entities.Enums.AgeRating",
+        .Provider => "Kavita.Models.Entities.Enums.Theme.ThemeProvider",
+    }
+    name.clone()
+}
+
+/// What each item of a list is.
+priv fn item_kind(kind: Kind) -> Kind {
+    match kind {
+        .Slots => .Slot,
+        .KeyList => .KeyBind,
+        .Texts => .Text,
+        .SocialIds | .KoboIds => .Int,
+        other => other,
+    }
+}
+
+/// Whether `null` can stand where this kind is wanted: the original's value types refuse it.
+priv fn takes_null(kind: Kind) -> bool {
+    match kind {
+        .Flag | .Int | .Float | .Layout | .AgeRating | .Provider | .Color => false,
+        _ => true,
+    }
+}
+
+/// Why the body cannot be bound: the JSON path and the message.
+priv struct Rejection {
+    path: str,
+    message: str,
+}
+
+priv fn rejection(src: [u8], path: str, why: JsonFault) -> Rejection {
+    let message = "${why.message} Path: $path | LineNumber: ${line_of(src, why.at)} | BytePositionInLine: ${column_of(src, why.at)}."
+    Rejection { path: path.clone(), message }
+}
+
+/// A result of the JSON walk, reported under `path`.
+priv fn placed<T>(move found: Result<T, JsonFault>, src: [u8], path: str) -> T fails { Rejection } {
+    match move found {
+        .Ok(value) => value,
+        .Err(why) => fail rejection(src, path, why),
+    }
+}
+
+priv fn unconvertible(src: [u8], path: str, kind: Kind, at: u64) -> Rejection {
+    rejection(src, path, fault("The JSON value could not be converted to ${type_name(kind)}.", at))
+}
+
+/// The bound body, or the answer that refuses it for not being one.
+pub enum Read {
+    Preferences(Value),
+    Refused(http.Response),
+}
+
+pub fn read_preferences(req: http.Request) -> Read needs { std.sys.Random } {
+    let content_type = req.header("Content-Type") ?? ""
+    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
+    let body: [u8] = req.body_bytes()
+    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
+    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
+    let src = body[skipped..body.len()]
+    if src.len() == 0 || is_null(src) {
+        return .Refused(validation([("", "A non-empty request body is required."), (PREFERENCES_PARAM.clone(), "The $PREFERENCES_PARAM field is required.")]))
+    }
+    match move try bind(src) {
+        .Ok(found) => .Preferences(move found),
+        .Err(why) => .Refused(validation([(PREFERENCES_PARAM.clone(), "The $PREFERENCES_PARAM field is required."), (why.path.clone(), why.message.clone())])),
+    }
+}
+
+priv fn bind(src: [u8]) -> Value fails { Rejection } {
+    let open = skip_space(src, 0)
+    if open >= src.len() { fail rejection(src, "$$", fault(NO_TOKENS, open)) }
+    if src[open] != '{' {
+        let end = placed(try token_end(src, open), src, "$$")?
+        fail unconvertible(src, "$$", .Root, end)
+    }
+    let (value, end) = bind_value(src, open, .Root, "$$", 0)?
+    let rest = skip_space(src, end)
+    if rest < src.len() { fail rejection(src, "$$", fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
+    value
+}
+
+/// The value that starts at `from`, and where it ends. `depth` containers are open around it.
+priv fn bind_value(src: [u8], from: u64, kind: Kind, path: str, depth: u64) -> (Value, u64) fails { Rejection } {
+    let first = src[from]
+    if first == 'n' && takes_null(kind) {
+        return (.Null, placed(try word_end(src, from, "null"), src, path)?)
+    }
+    match kind {
+        .Root | .Theme | .Slot | .Color | .KeyBind | .Social | .Opds | .Kobo => bind_object(src, from, kind, path, depth)?,
+        .KeyBinds => bind_dict(src, from, path, depth)?,
+        .Slots | .KeyList | .Texts | .SocialIds | .KoboIds => bind_list(src, from, kind, path, depth)?,
+        .Flag => {
+            if first != 't' && first != 'f' { fail unconvertible(src, path, kind, placed(try token_end(src, from), src, path)?) }
+            let end = placed(try scalar_end(src, from), src, path)?
+            (.Flag(first == 't'), end)
+        },
+        .Text => {
+            if first != '"' { fail unconvertible(src, path, kind, placed(try token_end(src, from), src, path)?) }
+            let end = placed(try string_end(src, from), src, path)?
+            let .Some(text) = text_of(src, from, end) else { fail unconvertible(src, path, kind, end) }
+            (.Text(move text), end)
+        },
+        .Int | .Layout | .AgeRating | .Provider | .Float => bind_number(src, from, kind, path)?,
+    }
+}
+
+/// A number, or for `int` and `float` also a string holding one, as ASP.NET reads them.
+priv fn bind_number(src: [u8], from: u64, kind: Kind, path: str) -> (Value, u64) fails { Rejection } {
+    let first = src[from]
+    let quoted_allowed = match kind {
+        .Int | .Float => true,
+        _ => false,
+    }
+    let is_number = first == '-' || (first >= '0' && first <= '9')
+    if !is_number && !(first == '"' && quoted_allowed) {
+        fail unconvertible(src, path, kind, placed(try token_end(src, from), src, path)?)
+    }
+    let end = placed(try scalar_end(src, from), src, path)?
+    let text = if first == '"' {
+        let .Some(inside) = text_of(src, from, end) else { fail unconvertible(src, path, kind, end) }
+        inside
+    } else {
+        std.text.from_utf8_lossy(src[from..end])
+    }
+    if kind is .Float {
+        let .Some(number) = float_text(text) else { fail unconvertible(src, path, kind, end) }
+        return (.Number(move number), end)
+    }
+    let .Some(number) = int32(text) else { fail unconvertible(src, path, kind, end) }
+    (.Int(number), end)
+}
+
+/// An optional sign and digits, within `int`.
+priv fn int32(text: str) -> Option<i64> {
+    let negative = text.starts_with("-")
+    let start: u64 = if negative || text.starts_with("+") { 1 } else { 0 }
+    if start >= text.len() { return .None }
+    let size: i64 = 0
+    for i in start..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        if size <= 2147483648 { size = size * 10 + (b - '0').to_i64() }
+    }
+    let value = if negative { -size } else { size }
+    if value < -2147483648 || value > 2147483647 { return .None }
+    .Some(value)
+}
+
+/// The number's `float` as .NET writes it, or `UNWRITABLE` for one that no JSON can hold.
+priv fn float_text(text: str) -> Option<str> {
+    if text == "NaN" || text == "Infinity" || text == "-Infinity" { return .Some(UNWRITABLE.clone()) }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !((b >= '0' && b <= '9') || b == '-' || b == '+' || b == '.' || b == 'e' || b == 'E') { return .None }
+    }
+    let .Ok(wide) = try std.num.parse_f64(text) else { return .None }
+    if wide > 3.4028235677973366e38 || wide < -3.4028235677973366e38 { return .Some(UNWRITABLE.clone()) }
+    let .Ok(value) = try std.json.decode<f32>(text) else { return .None }
+    .Some(dotnet_float(value))
+}
+
+/// Marks a `float` that is infinite or not a number: the original fails on writing it.
+priv const UNWRITABLE: str = "unwritable"
+
+priv fn bind_object(src: [u8], from: u64, kind: Kind, path: str, depth: u64) -> (Value, u64) fails { Rejection } {
+    if src[from] != '{' { fail unconvertible(src, path, kind, placed(try token_end(src, from), src, path)?) }
+    let wanted = fields(kind)
+    let values: Vec<Value> = []
+    let seen: Vec<bool> = []
+    for one in wanted {
+        values.push(one.default.clone())
+        seen.push(false)
+    }
+    let at = skip_space(src, from + 1)
+    let end = at + 1
+    if byte_at(src, at) != '}' {
+        loop (item: u64 = at) {
+            let (name, colon) = bind_name(src, item, kind, path)?
+            let property = path_in(path, name)
+            let start = placed(try value_start(src, colon), src, property)?
+            let found: Option<u64> = .None
+            for i in 0..wanted.len() {
+                if wanted[i].name.eq_ignore_ascii_case(name) { found = .Some(i) }
+            }
+            let after = match found {
+                .None => placed(try value_end(src, start, depth + 1), src, property)?,
+                .Some(i) => {
+                    let (value, after) = bind_value(src, start, wanted[i].kind, property, depth + 1)?
+                    values[i] = move value
+                    seen[i] = true
+                    after
+                },
+            }
+            let (more, next) = placed(try next_item(src, after, '}'), src, path)?
+            if !more {
+                end = next
+                break
+            }
+            continue(next)
+        }
+    }
+    let missing: Vec<str> = []
+    for i in 0..wanted.len() {
+        if wanted[i].required && !seen[i] { missing.push("'${camel(wanted[i].name)}'") }
+    }
+    if !missing.is_empty() {
+        let message = "JSON deserialization for type '${type_name(kind)}' was missing required properties including: ${std.text.join(missing, ", ")}."
+        fail Rejection { path: path.clone(), message }
+    }
+    (.Object(move values), end)
+}
+
+/// The name of the property at `item`, and where its colon ends.
+priv fn bind_name(src: [u8], item: u64, kind: Kind, path: str) -> (str, u64) fails { Rejection } {
+    let name_at = placed(try property_start(src, item), src, path)?
+    let name_end = placed(try string_end(src, name_at), src, path)?
+    let colon = placed(try colon_end(src, name_end), src, path)?
+    match text_of(src, name_at, name_end) {
+        .Some(name) => (move name, colon),
+        // As in `object_fields`: bytes that are not UTF-8 name no property, a lone surrogate
+        // refuses the body.
+        .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
+            fail unconvertible(src, path, kind, colon)
+        } else {
+            ("", colon)
+        },
+    }
+}
+
+/// The path of a property of the object at `path`.
+priv fn path_in(path: str, name: str) -> str {
+    let alone = path_of(name)
+    "$path${alone[1..alone.len()]}"
+}
+
+priv fn bind_list(src: [u8], from: u64, kind: Kind, path: str, depth: u64) -> (Value, u64) fails { Rejection } {
+    if src[from] != '[' { fail unconvertible(src, path, kind, placed(try token_end(src, from), src, path)?) }
+    let items: Vec<Value> = []
+    let at = skip_space(src, from + 1)
+    if byte_at(src, at) == ']' { return (.List(move items), at + 1) }
+    loop (start: u64 = at) {
+        let place = "$path[${items.len()}]"
+        if start >= src.len() { fail rejection(src, place, fault(UNFINISHED, start)) }
+        let (value, after) = bind_value(src, start, item_kind(kind), place, depth + 1)?
+        items.push(move value)
+        let (more, next) = placed(try next_item(src, after, ']'), src, "$path[${items.len()}]")?
+        if !more { return (.List(move items), next) }
+        continue(next)
+    }
+}
+
+priv fn bind_dict(src: [u8], from: u64, path: str, depth: u64) -> (Value, u64) fails { Rejection } {
+    if src[from] != '{' { fail unconvertible(src, path, .KeyBinds, placed(try token_end(src, from), src, path)?) }
+    let entries: Vec<(str, Value)> = []
+    let at = skip_space(src, from + 1)
+    if byte_at(src, at) == '}' { return (.Dict(move entries), at + 1) }
+    loop (item: u64 = at) {
+        let (name, colon) = bind_name(src, item, .KeyBinds, path)?
+        let property = path_in(path, name)
+        let .Some(target) = key_target(name) else { fail rejection(src, property, fault("The JSON value could not be converted to Kavita.Models.Entities.Enums.UserPreferences.KeyBindTarget.", colon)) }
+        let start = placed(try value_start(src, colon), src, property)?
+        let (value, after) = bind_value(src, start, .KeyList, property, depth + 1)?
+        let found: Option<u64> = .None
+        for i in 0..entries.len() {
+            if entries[i].0 == target { found = .Some(i) }
+        }
+        match found {
+            .Some(i) => entries[i] = (move target, move value),
+            .None => entries.push((move target, move value)),
+        }
+        let (more, next) = placed(try next_item(src, after, '}'), src, path)?
+        if !more { return (.Dict(move entries), next) }
+        continue(next)
+    }
+}
+
+/// `KeyBindTarget`, by number.
+priv const KEY_TARGETS: [str; 20] = ["NavigateToSettings", "OpenSearch", "NavigateToScrobbling", "ToggleFullScreen", "BookmarkPage", "OpenHelp", "GoTo", "ToggleMenu", "PageLeft", "PageRight", "Escape", "PageUp", "PageDown", "OffsetDoublePage", "NextChapter", "PreviousChapter", "FirstPage", "LastPage", "NavigateHome", "OpenEventWidget"]
+
+/// The name a dictionary key is kept under, read as .NET's `Enum.Parse` reads it: a number, or
+/// names in any case whose numbers are combined.
+priv fn key_target(written: str) -> Option<str> {
+    let text = written.trim()
+    let number = match int32(text) {
+        .Some(found) => found,
+        .None => {
+            let combined: u64 = 0
+            for part in text.split(",") {
+                let name = part.trim()
+                let found: Option<u64> = .None
+                for i in 0..KEY_TARGETS.len() {
+                    if KEY_TARGETS[i].eq_ignore_ascii_case(name) { found = .Some(i) }
+                }
+                let .Some(one) = found else { return .None }
+                combined = combined | one
+            }
+            combined.to_i64()
+        },
+    }
+    for i in 0..KEY_TARGETS.len() {
+        if i.to_i64() == number { return .Some(KEY_TARGETS[i].clone()) }
+    }
+    .Some("$number")
+}
+
+priv fn camel(name: str) -> str {
+    if name.is_empty() { return "" }
+    "${name[0..1].lower()}${name[1..name.len()]}"
+}
+
+/// The property `name` of an object of `kind`; `Null` for a value that is not one.
+pub fn member(value: Value, kind: Kind, name: str) -> Value {
+    let .Object(values) = value else { return .Null }
+    let wanted = fields(kind)
+    for i in 0..wanted.len() {
+        if wanted[i].name == name { return values.get_cloned(i) ?? .Null }
+    }
+    .Null
+}
+
+/// The object with the property `name` replaced.
+pub fn with_member(move value: Value, kind: Kind, name: str, move new: Value) -> Value {
+    let .Object(values) = value else { return .Null }
+    let wanted = fields(kind)
+    let out: Vec<Value> = []
+    for i in 0..wanted.len() {
+        out.push(if wanted[i].name == name { new.clone() } else { values.get_cloned(i) ?? .Null })
+    }
+    .Object(move out)
+}
+
+pub fn int_of(value: Value) -> i64 {
+    match value {
+        .Int(number) => number,
+        _ => 0,
+    }
+}
+
+pub fn flag_of(value: Value) -> bool {
+    match value {
+        .Flag(set) => set,
+        _ => false,
+    }
+}
+
+/// Whether a `float` in the value cannot be written.
+pub fn is_writable(value: Value) -> bool {
+    match value {
+        .Number(text) => text != UNWRITABLE,
+        .List(items) => {
+            for item in items {
+                if !is_writable(item) { return false }
+            }
+            true
+        },
+        .Object(items) => {
+            for item in items {
+                if !is_writable(item) { return false }
+            }
+            true
+        },
+        _ => true,
+    }
+}
+
+/// The original's model validation, which runs once the whole body has been read.
+pub fn preference_errors(body: Value) -> Vec<(str, str)> {
+    let errors: Vec<(str, str)> = []
+    for name in ["Theme", "Locale", "CustomKeyBinds", "BookReaderHighlightSlots", "SocialPreferences", "OpdsPreferences", "KoboSyncPreferences"] {
+        let absent = match member(body, .Root, name) {
+            .Null => true,
+            .Text(text) => is_blank(text),
+            _ => false,
+        }
+        if absent { errors.push((name.clone(), "The $name field is required.")) }
+    }
+    let layout = int_of(member(body, .Root, "GlobalPageLayoutMode"))
+    if layout < 0 || layout > 1 { errors.push(("GlobalPageLayoutMode", "The field GlobalPageLayoutMode is invalid.")) }
+    let theme = member(body, .Root, "Theme")
+    if theme is .Object(_) {
+        let provider = int_of(member(theme, .Theme, "Provider"))
+        if provider < 1 || provider > 2 { errors.push(("Theme.Provider", "The field Provider is invalid.")) }
+    }
+    let kobo = member(body, .Root, "KoboSyncPreferences")
+    if kobo is .Object(_) {
+        let limit = int_of(member(kobo, .Kobo, "SyncItemLimit"))
+        if limit < 25 || limit > 100 { errors.push(("KoboSyncPreferences.SyncItemLimit", "The field SyncItemLimit must be between 25 and 100.")) }
+    }
+    if member(body, .Root, "CustomKeyBinds") is .Dict(entries) {
+        for i in 0..entries.len() {
+            let .List(binds) = entries[i].1.clone() else { continue }
+            for j in 0..binds.len() {
+                let bind = binds[j].clone()
+                if bind is .Object(_) && member(bind, .KeyBind, "Key") is .Null {
+                    errors.push(("CustomKeyBinds[$i].Value[$j].Key", "The Key field is required."))
+                }
+            }
+        }
+    }
+    errors
+}
+
+/// Appends a value of `kind`. `stored` is the form of the text columns, with the classes' own
+/// names and the default encoder; otherwise it is the answer's.
+pub fn push_value(mut out: str, value: Value, kind: Kind, stored: bool) {
+    match value {
+        .Null => out.push("null"),
+        .Flag(set) => out.push(if set { "true" } else { "false" }),
+        .Int(number) => std.text.push_i64(mut out, number),
+        .Number(text) => out.push(text),
+        .Text(text) => push_string(mut out, text, stored),
+        .List(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                push_value(mut out, items[i], item_kind(kind), stored)
+            }
+            out.push("]")
+        },
+        .Dict(entries) => {
+            out.push("{")
+            for i in 0..entries.len() {
+                if i > 0 { out.push(",") }
+                push_string(mut out, entries[i].0, stored)
+                out.push(":")
+                push_value(mut out, entries[i].1, .KeyList, stored)
+            }
+            out.push("}")
+        },
+        .Object(values) => {
+            let wanted = fields(kind)
+            out.push("{")
+            for i in 0..wanted.len() {
+                if i > 0 { out.push(",") }
+                push_string(mut out, if stored { wanted[i].name.clone() } else { camel(wanted[i].name) }, stored)
+                out.push(":")
+                push_value(mut out, values.get_cloned(i) ?? .Null, wanted[i].kind, stored)
+            }
+            if kind is .Kobo {
+                let managed = int_of(member(value, .Kobo, "ManagedCollection")) > 0
+                out.push(if stored { ",\"HasManagedCollection\":" } else { ",\"hasManagedCollection\":" })
+                out.push(if managed { "true" } else { "false" })
+            }
+            // Never stored, so only the answer's form exists.
+            if kind is .Theme {
+                if member(value, .Theme, "Name") is .Text(name) {
+                    out.push(",\"selector\":")
+                    push_string(mut out, "bg-${name.lower()}", stored)
+                }
+            }
+            out.push("}")
+        },
+    }
+}
+
+priv fn push_string(mut out: str, text: str, stored: bool) {
+    if stored {
+        push_dotnet_string(mut out, text)
+    } else {
+        out.push(std.json.encode(text))
+    }
+}

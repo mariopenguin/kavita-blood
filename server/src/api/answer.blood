@@ -125,3 +125,14 @@ priv fn push_hex(mut out: str, byte: u8) {
     out.push(digits[value / 16..value / 16 + 1])
     out.push(digits[value % 16..value % 16 + 1])
 }
+
+/// A JSON answer already written.
+pub fn json_text(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type(JSON_TYPE)
+}
+
+/// A controller's `BadRequest()`.
+pub fn bad_request() -> http.Response needs { std.sys.Random } {
+    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.1\",\"title\":\"Bad Request\",\"status\":400,\"traceId\":\"${trace_id()}\"}"
+    problem(400, move body)
+}
