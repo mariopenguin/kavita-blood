@@ -607,6 +607,225 @@
   }
  },
  {
+  "name": "renew: empty",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: null",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "null",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: array",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "[]",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: empty object",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: nulls",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\":null,\"refreshToken\":null}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: number",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\":1,\"refreshToken\":\"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: no token",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"refreshToken\":\"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: no refresh token",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\":\"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: blank",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"\", \"refreshToken\": \"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: not a token",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"a.b.c\", \"refreshToken\": \"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: text body",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "text/plain"
+  }
+ },
+ {
+  "name": "renew: sign in",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": "{\"username\":\"Admin.X\",\"password\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "save": {
+   "t": "token",
+   "r": "refreshToken"
+  }
+ },
+ {
+  "name": "renew: wrong refresh token",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"{t}\", \"refreshToken\": \"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: bad access token",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"x\", \"refreshToken\": \"{r}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: right",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"{t}\", \"refreshToken\": \"{r}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "save": {
+   "r": "refreshToken",
+   "t": "token"
+  }
+ },
+ {
+  "name": "renew: with the new pair, other casing",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"TOKEN\":\"{t}\",\"refreshtoken\":\"{r}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "save": {
+   "r": "refreshToken",
+   "t": "token"
+  }
+ },
+ {
+  "name": "refresh-account: signed in",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  },
+  "save": {
+   "r": "refreshToken",
+   "t": "token"
+  }
+ },
+ {
+  "name": "renew: after refresh-account",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"{t}\", \"refreshToken\": \"{r}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "save": {
+   "r": "refreshToken",
+   "t": "token"
+  }
+ },
+ {
+  "name": "refresh-account: single sign-on cookie",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "Authorization": "Bearer {t}",
+   "Cookie": "a=1; .AspNetCore.Cookies=x"
+  }
+ },
+ {
+  "name": "refresh-account: api key",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  },
+  "ignore": [
+   "authKeys.0.lastAccessedAtUtc"
+  ],
+  "save": {
+   "r": "refreshToken",
+   "t": "token"
+  }
+ },
+ {
+  "name": "refresh-account: nobody",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {}
+ },
+ {
+  "name": "refresh-account: bad token",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
   "name": "lockout: wrong 1",
   "method": "POST",
   "path": "/api/account/login",
@@ -685,6 +904,23 @@
   "body": "{\"username\": \"nobody\", \"password\": \"Passw0rd!\"}",
   "headers": {
    "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "renew: after the lockout",
+  "method": "POST",
+  "path": "/api/account/refresh-token",
+  "body": "{\"token\": \"{t}\", \"refreshToken\": \"{r}\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "refresh-account: after the lockout",
+  "method": "GET",
+  "path": "/api/account/refresh-account",
+  "headers": {
+   "Authorization": "Bearer {t}"
   }
  }
 ]

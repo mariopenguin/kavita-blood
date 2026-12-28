@@ -1,0 +1,58 @@
+/// Renewing a session: with a refresh token once the access token may have expired, or for a
+/// user who is still signed in.
+namespace kavita.api
+
+priv const TOKEN_REQUEST_DTO: str = "Kavita.Models.DTOs.Account.TokenRequestDto"
+
+/// The cookie of a single sign-on session, which gets no tokens from `refresh-account`.
+priv const OIDC_COOKIE: str = ".AspNetCore.Cookies"
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct RenewedTokens {
+    token: str,
+    refresh_token: str,
+}
+
+@derive(std.Json)
+priv struct Refusal {
+    message: str,
+}
+
+/// `POST /api/account/refresh-token`, the only route that accepts an expired access token. Every
+/// refusal is the same, whichever condition failed.
+pub fn refresh_token_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["token", "refreshToken"]
+    let fields = match move read_fields(req, TOKEN_REQUEST_DTO, "tokenRequestDto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let .Some(session) = kavita.auth.read_for_refresh(fields[0].clone() ?? "", token_key) else { return invalid_token() }
+    let refresh_token = kavita.auth.new_refresh_token() catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    let renewed = kavita.db.renew_session(session.user_id, session.stamp, fields[1].clone() ?? "", refresh_token, std.sys.Clock.wall())?
+    let .Some(user) = renewed else { return invalid_token() }
+    let token = access_token(user, token_key)?
+    ok_json(RenewedTokens { token, refresh_token })
+}
+
+/// `GET /api/account/refresh-account`: the user as signing in answers it.
+pub fn refresh_account_answer(req: http.Request, user_id: i64, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized() }
+    if has_cookie(req, OIDC_COOKIE) { return account_json(user, .None, .Stored)? }
+    session_answer(user, .Stored, token_key)?
+}
+
+priv fn invalid_token() -> http.Response {
+    json(401, Refusal { message: translate("invalid-token", "en") })
+}
+
+priv fn has_cookie(req: http.Request, name: str) -> bool {
+    for part in header_values(req, "Cookie").split(";") {
+        let pair = part.trim()
+        let .Ok(equals) = try pair.find("=") else { continue }
+        if pair[0..equals].trim().eq_ignore_ascii_case(name) { return true }
+    }
+    false
+}

@@ -133,3 +133,15 @@ Commands, from the worktree:
 - Difference: the original does not compare the presented token with the stored one, so there an old token
   keeps working (observed: a second use answers 200). Here it is single use. The original's tokens are not
   accepted here.
+
+## 4.10 refresh-token and refresh-account
+- `api/refresh.blood` (handlers), `db/renew.blood` (`renew_session`: user, role, lock, stamp and token judged
+  and replaced in one write transaction). `session_answer` now shares `access_token` and `account_json`.
+- `refresh-token` (anyone): `{"token","refreshToken"}`; every refusal is the original's
+  `401 {"message":"Invalid token"}` and consumes nothing. Only this route calls `read_for_refresh`.
+- `refresh-account` (signed in, token or API key, no refresh token needed): the user with a new, stored
+  pair; with the `.AspNetCore.Cookies` cookie, null tokens and the stored one kept.
+- Comparator: 101/101 equal. One field ignored: after `refresh-account` by API key the original has not yet
+  written `lastAccessedAtUtc` (it does so in a background job).
+- Differences: a locked account cannot renew (the original allows it with a token an API-key sign-in got
+  during the lockout); a reused refresh token is refused (see 4.9).

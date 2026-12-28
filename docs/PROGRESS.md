@@ -74,7 +74,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.8 Actualizar al entrar las contraseñas con formato antiguo
 - [ ] 4.8b Revisión de 4.6 a 4.8
 - [x] 4.9 Guardar, usar una sola vez y caducar el token de renovación
-- [ ] 4.10 `refresh-token` y `refresh-account`
+- [x] 4.10 `refresh-token` y `refresh-account`
 - [ ] 4.11 `GET account`, `roles` y las rutas de solo lectura
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`
