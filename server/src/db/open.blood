@@ -32,7 +32,8 @@ priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sy
         let lock = take_lock(db, wait_ms)?
         defer std.sys.Fs.Lock.release(move lock)
         if std.sys.Fs.exists(db)? {
-            back_up(db, backups)?
+            let copy = back_up(db, backups)?
+            prune(backups, copy)?
             settings_in(dir)?
         } else {
             // SQLite would replay a leftover log into whatever takes the old file's name.

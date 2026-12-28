@@ -1,28 +1,74 @@
-/// Copies a database, which may be in use, into `<dir>/backups/`.
+/// Copies a database, which may be in use, into `<dir>/backups/`, and drops the oldest copies.
 namespace kavita.db
 
 priv const COPY_TRIES: u64 = 5
 priv const COPY_PAUSE_MS: i64 = 200
+
+/// How many start-up backups stay, counting the one just made.
+priv const KEPT_BACKUPS: u64 = 10
 
 /// The log's header carries its salts, which change whenever the log starts over.
 priv const WAL_HEADER_BYTES: u64 = 32
 
 /// Copies `db` and its log or journal to a new name and accepts the copy, or fails and leaves
 /// no copy behind. The copy is what is judged, so `db` itself is never written.
-priv fn back_up(db: str, backups: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
+priv fn back_up(db: str, backups: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
     loop (attempt: u64 = 1) {
         let copy = unused_name(backups)?
         errdefer discard(copy)
         if copy_unchanged(db, copy)? {
             check(copy)?
             sync_to_disk(copy, backups)?
-            break
+            break copy.clone()
         }
         discard(copy)
         if attempt >= COPY_TRIES { fail DbRefused.InUse }
         std.sys.Clock.sleep(std.time.millis(COPY_PAUSE_MS))
         continue(attempt + 1)
     }
+}
+
+/// Removes the oldest start-up backups, never `newest`: a clock that went back would give it an
+/// early name. Only names of the form this server makes are looked at.
+priv fn prune(backups: str, newest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let older: Vec<(str, str)> = []
+    for entry in std.sys.Fs.list(backups)? {
+        if !(entry.kind is .File) { continue }
+        let path = std.path.join(backups, entry.name)
+        if path == newest { continue }
+        if age_of(entry.name) is .Some(age) { older.push((age, path)) }
+    }
+    older.sort_by { a, b => a.0.cmp(b.0) }
+    for index in 0..older.len().saturating_sub(KEPT_BACKUPS - 1) {
+        discard(older[index].1)
+    }
+}
+
+/// For `kavita_YYYYMMDD_HHMMSS[_n].db`, text that sorts as the backups were made; `.None` for
+/// any other name.
+priv fn age_of(name: str) -> Option<str> {
+    let rest = name.strip_prefix("kavita_") ?? ""
+    let stem = rest.strip_suffix(".db") ?? ""
+    let parts: Vec<str> = []
+    for part in stem.split("_") { parts.push(part.clone()) }
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    if parts[0].len() != 8 || !is_number(parts[0]) { return .None }
+    if parts[1].len() != 6 || !is_number(parts[1]) { return .None }
+    let n = ""
+    if parts.len() == 3 {
+        // `unused_name` counts from 2 and writes no leading zero.
+        if !is_number(parts[2]) || parts[2].starts_with("0") || parts[2] == "1" { return .None }
+        n = parts[2].clone()
+    }
+    // A longer number is a greater one, so the length goes first.
+    .Some("${parts[0]}${parts[1]} ${n.len().saturating_add(1000)} $n")
+}
+
+priv fn is_number(text: str) -> bool {
+    for byte in std.bytes.of_str(text) {
+        if byte < 48 || byte > 57 { return false }
+    }
+    !text.is_empty()
 }
 
 /// Copies the files, and says whether they were the same after as before: if not, the copy may
