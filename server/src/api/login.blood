@@ -53,8 +53,15 @@ priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.At
         return .Locked
     }
     // Outside the transaction that records it, so that no other writer waits for the hashing.
-    let matched = password_matches(user.password_hash ?? "", password)
-    kavita.db.settle_attempt(user.id, matched)?
+    let stored = user.password_hash ?? ""
+    let matched = password_matches(stored, password)
+    let outcome = kavita.db.settle_attempt(user.id, matched)?
+    if outcome is .SignedIn && kavita.auth.needs_rehash(stored) {
+        // The password was right, so a hash that cannot be made now waits for the next sign-in.
+        let renewed: Option<str> = try kavita.auth.hash_password(password)
+        if renewed is .Some(hash) { kavita.db.replace_password_hash(user.id, stored, hash)? }
+    }
+    outcome
 }
 
 /// Makes one check of the cost a new hash has, whatever is stored: none that succeeds where

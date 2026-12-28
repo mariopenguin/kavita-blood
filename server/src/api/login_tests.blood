@@ -184,3 +184,41 @@ test "the fifth wrong password locks the account for ten minutes" {
         }
     }
 }
+
+/// "Passw0rd!" as an older Identity stored it: HMAC-SHA256, 10000 iterations.
+priv const OLD_HASH: str = "AQAAAAEAACcQAAAAEAABAgMEBQYHCAkKCwwNDg8a3RJST3ZL0eWWP7ZG5qnxmnu+1xsChmurHg4P2C3T8g=="
+
+priv fn hash_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT PasswordHash FROM AspNetUsers WHERE Id = $user".scalar<str>()?
+}
+
+test "an old hash is replaced once its password has been given, and signs old tokens out" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Recorded, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let _ = sql"CREATE TABLE Checks (Hash TEXT)".exec()?
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", OLD_HASH, roles)?
+            let stamp = stamp_of(kim)?
+
+            assert login_as("Kim", "wrong!")? == NOT_CORRECT
+            assert hash_of(kim)? == OLD_HASH && stamp_of(kim)? == stamp
+            let seen = checked()?
+            assert seen.len() == 2 && seen[0] == OLD_HASH && seen[1] == kavita.auth.UNMATCHABLE_HASH
+
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            let hash = hash_of(kim)?
+            assert hash != OLD_HASH && !kavita.auth.needs_rehash(hash)
+            assert kavita.auth.verify_password(hash, "Passw0rd!")
+            let renewed = stamp_of(kim)?
+            assert renewed != stamp
+
+            // A current hash stays, and so does the stamp.
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert hash_of(kim)? == hash && stamp_of(kim)? == renewed
+        }
+    }
+}
