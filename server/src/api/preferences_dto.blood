@@ -42,7 +42,7 @@ pub struct SocialPreferences {
     @std.Json(rename: "shareProfile", alias: "ShareProfile") pub share_profile: bool = false,
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 pub struct OpdsPreferences {
     @std.Json(rename: "embedProgressIndicator", alias: "EmbedProgressIndicator") pub embed_progress_indicator: bool = true,
     @std.Json(rename: "includeContinueFrom", alias: "IncludeContinueFrom") pub include_continue_from: bool = true,

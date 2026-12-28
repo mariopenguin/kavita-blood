@@ -17,7 +17,7 @@ pub enum DateForm {
     JustCreated { offset: str },
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct AgeRestriction {
     pub age_rating: i64,
