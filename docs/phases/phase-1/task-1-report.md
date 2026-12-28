@@ -162,3 +162,11 @@ let port = settings.port
   `cannot open <dir>/kavita.db: Error.Busy. Stop whatever else is using it, ...` and exits 1.
 - Not covered: a disk already full when the first `appsettings.json` is written still says
   "cannot read or write".
+
+## Fix round 3 (step 1.11)
+
+### Item 1: an unreadable older backup
+
+Any error while comparing counts as "not the same". Red, `blood test server/src/db/startup_tests.blood`:
+`"cannot read or write in ..." != "ok"` (`picked=8 passed=7 failed=1`). Green: `tools/step.sh` ran check and
+the full suite before committing.
