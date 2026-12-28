@@ -1,0 +1,135 @@
+# Task 1 report: configuration and database
+
+Status: DONE_WITH_CONCERNS. Commit: c4cfde5 (not pushed).
+
+## Built
+- `server/src/config.blood`: `kavita.Settings`, `kavita.load_settings(dir)`, `SettingsRefused { Io, Invalid, ShortKey }`.
+  ShortKey is the coordinator's addition: a chosen TokenKey under 64 bytes is refused and the file left as it is.
+  A missing, empty, non-text or shipped key is replaced. A file that is not a JSON object is never rewritten.
+- `server/src/db/open.blood`: `kavita.db.prepare(dir)`, `DbRefused { WrongVersion { found }, Damaged, Io }`.
+  An existing file is never opened in place: db, -wal and -journal are copied to `backups/kavita_YYYYMMDD_HHMMSS[_n].db`,
+  the copy is checked (integrity_check, last migration), and deleted if refused. A new one is built as `kavita.db.new` and renamed.
+  A -wal or -journal with no kavita.db is refused as Damaged.
+- `server/src/db/seed.blood`: roles, 43 settings, Dark theme, 28 fonts, metadata row; history RanAt set to now.
+- `server/src/db/time.blood`: `stamp`, `local_stamp`, `iso`, `NEVER`.
+- `tools/reference/dump-schema.py` writes `db/schema.sql` and `db/schema_sql.blood`.
+- `main.blood`: `KAVITA_CONFIG`, prepare, configured port, a message and exit 1 on refusal.
+- `.gitignore`: `/config/`, so a run from the repository cannot commit a key.
+
+Schema loading: Blood 0.0.25 has no include_str, so the script also generates a raw-string constant.
+A test fails if it differs from schema.sql. History RanAt is a placeholder in the file, so no date of the dump is embedded.
+
+## Tests
+Red, before the implementation (`blood test FILE`):
+- time: `[load] rejected unbound_name: stamp` (also iso, NEVER)
+- config: `[load] rejected unbound_name: load_settings`
+- db, with prepare stubbed to fail: `picked=9 executed=7 passed=1 failed=6 refused=2` (the two refusals were errors in the tests, then fixed)
+- ShortKey: added before its implementation; the run failed to load (it also hit a syntax error in open.blood, so this red is weaker than the others)
+
+Green, final:
+    blood check   ok: check
+    blood test    ok listed=0 picked=30 executed=23 passed=30 failed=0 skipped=0 refused=0 cached=7
+    blood lint    one new warning (below); the rest are Phase 0's in native/
+    blood build kavita.main   ok
+
+## Manual checks
+- Server from an empty folder: `GET /api/health` 200 `Ok`.
+- Compared with the reference fresh database: schema identical; history, roles, theme, fonts, metadata rows equal
+  (dates and GUIDs masked). ServerSetting differs only in folders, port, IpAddresses, InstallId, date and RowVersion
+  (0 here, 2 on rows the original later updated). DataProtectionKeys is empty, as decided.
+- Original on our config folder (copy of the app in /tmp/claude-0/s/019113292276/scratchpad/t1/refapp, port 5011): "Running Manual Migrations - complete",
+  "Running Migrations - complete", "Database journal mode is Wal", health 200, `/api/admin/exists` false, no migration error.
+  Its log differs from a run on its own fresh config only in the e-mail templates it downloads, listen address, job hour and request line.
+  Log: /tmp/claude-0/s/019113292276/scratchpad/t1/original.log (the other: /tmp/claude-0/s/019113292276/scratchpad/t1/original-own.log).
+- Our server accepts a copy of a database the original made, and one the original has run on after ours;
+  in both the source kept its sha256 and a backup appeared.
+- Short key: prints the message, exit 1, nothing else created.
+
+## Concerns
+1. `blood lint` warns `unwired_export` on `kavita.db.iso`: the brief asks for it with tests but nothing calls it until
+   a later task. The only switch is rule-wide in blood-lint.json, so I left the warning. It goes once a route uses iso.
+2. The server still listens on 127.0.0.1 only and ignores IpAddresses; the original listens on all addresses by default.
+   The brief asked only for the port. Needs a decision before anyone uses it from another machine.
+3. Every start copies the database to backups/ and nothing prunes them.
+4. An existing database is not resynced: the original rewrites Port, IpAddresses, CacheDirectory, BackupDirectory and
+   CacheSize (and adds missing settings) on each start.
+5. integrity_check on every start was not timed on a large library.
+6. Commit trailer says "Claude Sonnet 5.6", not the "Opus 5.6" in my task text: this session's attribution reminder says so
+   and it is the model that wrote the code. Amend if the repository convention should win.
+7. `stamp` cannot produce year 1 (Timestamp is i64 ns); "never" is the constant `NEVER`, tested through `iso`.
+
+## Blood quirks for later tasks
+- A catch arm cannot bind a whole error type as `sql.Error e`. Use `_ =>`, or return a value and fail outside the try.
+- `provide { std.sys.Fs, std.sys.Stdio, ... }` in a test was refused; `provide { std.sys.Host }` works.
+- TempDir is linear: clone `t.path()`, then `defer std.r#test.TempDir.close_quiet(move t)` before any `?`.
+- Test working directory is the workspace root.
+- Lint flags `let _ = try ..` and empty catch arms; `x() ?? ()` passes.
+- `sql.exec_script` accepts a script with its own BEGIN/COMMIT; inside `sql.tx_write` call helpers under
+  `provide { sql.InTx(tx.id()) }`.
+
+## Fix round (branch task-1-fixes, worktree kavita-blood-worktrees/task-1)
+
+Commits:
+
+- `51cb5b2` items 1-5 and the IpAddresses check (it was already in when the request for separate commits arrived).
+- `cb996f4` item 6, pruning.
+- `49c71d7` item 7, resync.
+
+`blood check`, `blood test` and `blood lint` were run in full before each. At the last commit: check ok;
+test `picked=102 executed=65 passed=102 failed=0 refused=0 cached=37`; lint shows the same output as at
+`51cb5b2`; `blood build` ok. A worktree has no `native/vendor`, and Blood refuses a symlinked one, so a
+copy was used for the runs and removed afterwards.
+
+### Evidence per item (tests seen failing first, then passing)
+
+1. Publication: an explicit truncating checkpoint whose result is checked; `publish` refuses a leftover
+   `-wal` or `-journal`, runs the acceptance check, syncs, then hard-links (never replaces). Tests "a new
+   file is published only if it is whole..." and "a checkpoint that did not finish...". The checkpoint
+   failure is simulated on the status value, not provoked in SQLite.
+2. Backup: the log header (or size and time of database and journal) is compared before and after the
+   copy; 5 tries, 200 ms apart, then `InUse`. Test "a database that changes while it is copied..." uses a
+   layer that edits the source during the copy; red run: `"accepted" != "in use"`.
+3. Two first starts: lock on `<dir>/.kavita.db.lock` for the whole preparation, 10 s wait, existence
+   checked under it. Test "a second start on a folder being prepared...". Two real processes started
+   together on an empty folder: one database, one backup, the second then failed only on the port.
+4. `std.sys.Fs.write`: new file 0600, existing permissions kept. Test on 0600 and 0640.
+5. BOM, `BadPort`, `BadKey`, `BadAddresses`, symlinked settings file, `Full` / `TooLarge` / `Damaged`
+   apart, leftover log named, backup synced: one test each. `sql` reports damage, a full disk and limits
+   as one error, so the acceptance check now asks `bsqlite` directly (new direct dependency).
+6. Pruning: 10 kept counting the new one, which survives a clock set back; only exact names; a refused
+   database prunes nothing. Tests in `db/startup_tests.blood`.
+7. Resync: the accepted backup is read first, so a matching database is never opened for writing (tested
+   byte for byte with a database in rollback-journal mode); otherwise one `sql.tx_write`, `RowVersion`
+   bumped as Kavita does. The test compares every schema statement and row. On a copy of the original's
+   fresh database only rows 1, 4, 5 and 21 changed; the reference file's hash was unchanged.
+
+One earlier test fixture changed: "rows still in the write-ahead log..." now gives the copied database
+folder rows that match its new folder, so that its byte-for-byte assertions still hold.
+
+### What Task 3b must do in main.blood
+
+My only edit there: the `try { start(dir)? } catch {...}` block and `priv fn start` are gone, replaced by
+
+```blood
+let settings = match kavita.db.open_config(dir) {
+    .Ok(settings) => settings,
+    .Err(message) => {
+        std.sys.Stdio.eprintln(message)
+        return 1
+    }
+}
+let port = settings.port
+```
+
+- Keep that shape. `open_config` returns the messages for every `DbRefused` and `SettingsRefused`; main
+  should not call `load_settings` itself, and `kavita.db.prepare` is now private.
+- `server/package.blood` gained `Dep { name: "bsqlite", ... }`, `workspace.blood` lost the
+  `sql.sqlite -> bsqlite` grant (Blood refuses both at once), and `package.lock` changed by one line.
+- Not done here, as it is main's: a server that loses the race for the port ends with
+  `blood failure: std.sys.IoError`, not a readable message.
+
+### Concerns
+
+- As the original does, a start now writes `IpAddresses` as `''` when appsettings.json has none, and
+  resets the backup folder row to `<config>/backups`.
+- On a filesystem without hard links, publication falls back to a rename, guarded only by the lock.

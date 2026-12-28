@@ -1,0 +1,54 @@
+/// Noting when an API key was last used, which must not slow down the request that used it.
+namespace kavita.api
+
+priv const RETRY_NS: u64 = 60_000_000_000
+
+/// Bounds the memory of attempts, and so how many keys can be noted in one minute.
+priv const MAX_REMEMBERED: u64 = 1024
+
+@derive(Copy)
+priv struct Attempt {
+    key_id: i64,
+    at: u64,
+}
+
+pub service KeyAccess {
+    /// Writes `at` as the key's access time, unless it was tried less than a minute ago.
+    fn note(key_id: i64, at: str) fails { sql.Error };
+}
+
+/// Its `sql.Db` is to be one that does not wait for another writer: `busy_ms: 0`.
+pub layer KeyAccessLog: KeyAccess needs { sql.Db, std.sys.Clock } {
+    let tried: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> =
+        std.sync.Shared.new_mutex<Vec<Attempt>>([])
+
+    fn note(key_id: i64, at: str) fails { sql.Error } {
+        let now = std.sys.Clock.now()
+        // Remembered before the write, so a failing one is not repeated by the next request.
+        let due = std.sync.Shared.with_mutex(tried) { mut list => admit(mut list, key_id, now) }
+        if !due { return }
+        let _ = sql"UPDATE AppUserAuthKey SET LastAccessedAtUtc = $at WHERE Id = $key_id".exec()?
+    }
+}
+
+/// Whether the key may be tried at `now`, remembering that it was.
+priv fn admit(mut tried: Vec<Attempt>, key_id: i64, now: u64) -> bool {
+    let free: Option<u64> = .None
+    for i in 0..tried.len() {
+        // The clock is monotonic, so no attempt is later than `now`.
+        let old = now - tried[i].at >= RETRY_NS
+        if tried[i].key_id == key_id {
+            if old { tried[i].at = now }
+            return old
+        }
+        if old { free = .Some(i) }
+    }
+    if tried.len() < MAX_REMEMBERED {
+        tried.push(Attempt { key_id, at: now })
+        return true
+    }
+    // Full of recent keys: pushing one out would let it be tried twice in a minute.
+    let .Some(i) = free else { return false }
+    tried[i] = Attempt { key_id, at: now }
+    true
+}

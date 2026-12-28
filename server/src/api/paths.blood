@@ -1,0 +1,151 @@
+/// Which route a request path means, read as ASP.NET reads it. The library's router compares
+/// bytes, so it would refuse spellings the original serves; all matching happens here.
+namespace kavita.api
+
+/// The route a request lands on: its place in the table, and the segments that stand where
+/// the route has a `{parameter}`, exactly as they were sent.
+priv struct PathMatch {
+    at: u64,
+    params: Vec<str>,
+}
+
+/// One segment of a request path: as sent, and with its escapes decoded.
+priv struct Segment {
+    raw: str,
+    decoded: Vec<u8>,
+}
+
+priv fn find_route(table: [Route], method: http.Method, path: [u8]) -> Option<PathMatch> {
+    let .Some(segments) = request_segments(path) else { return .None }
+    let best: Option<PathMatch> = .None
+    let best_literals: Vec<bool> = []
+    for at in 0..table.len() {
+        if table[at].method != method { continue }
+        let count = table[at].segments.len()
+        if count != segments.len() { continue }
+        let params: Vec<str> = []
+        let literals: Vec<bool> = []
+        let matched = loop (i: u64 = 0) {
+            if i == count { break true }
+            if is_parameter(table[at].segments[i]) {
+                if segments[i].raw.is_empty() { break false }
+                params.push(segments[i].raw.clone())
+                literals.push(false)
+            } else {
+                let sent: [u8] = segments[i].decoded.view_of()
+                if sent.len() != table[at].segments[i].len() || !std.bytes.eq_ignore_ascii_case(sent, 0, sent.len(), table[at].segments[i]) { break false }
+                literals.push(true)
+            }
+            continue(i + 1)
+        }
+        if matched && (best is .None || more_literal(literals.view_of(), best_literals.view_of())) {
+            best = .Some(PathMatch { at, params: move params })
+            best_literals = move literals
+        }
+    }
+    best
+}
+
+/// Whether `a` has a literal where `b` first differs from it, as ASP.NET ranks two routes that
+/// both take a path. Both have one entry per segment of that path.
+priv fn more_literal(a: [bool], b: [bool]) -> bool {
+    for i in 0..a.len() {
+        if i < b.len() && a[i] != b[i] { return a[i] }
+    }
+    false
+}
+
+priv fn pattern_segments(path: str) -> Vec<str> {
+    let parts = path.split("/")
+    let out: Vec<str> = []
+    // What precedes the leading slash is not a segment, and a trailing slash adds none.
+    for i in 1..parts.len() {
+        if i + 1 < parts.len() || i == 1 || !parts[i].is_empty() { out.push(parts[i].clone()) }
+    }
+    out
+}
+
+priv fn is_parameter(segment: str) -> bool {
+    segment.starts_with("{") && segment.ends_with("}")
+}
+
+/// Whether the matcher reads a pattern segment as the original would: a literal, or a whole
+/// `{name}`. Catch-alls, constraints and parameters inside a segment would be matched wrongly.
+priv fn is_supported(segment: str) -> bool {
+    if !(segment.contains("{") || segment.contains("}") || segment.contains("*")) { return true }
+    if !is_parameter(segment) || segment.len() < 3 { return false }
+    for i in 1..segment.len() - 1 {
+        let b = segment.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        if !plain { return false }
+    }
+    true
+}
+
+/// The segments of a path after dot segments are removed and one trailing slash is dropped, or
+/// `None` for a path that no route may take.
+priv fn request_segments(path: [u8]) -> Option<Vec<Segment>> {
+    if path.len() == 0 || path[0] != '/' { return .None }
+    for i in 0..path.len() {
+        let b = path[i]
+        if b <= ' ' || b >= 127 || b == '#' { return .None }
+    }
+    let .Ok(text) = try std.bytes.to_str(path) else { return .None }
+    let parts = text.split("/")
+    let out: Vec<Segment> = []
+    for i in 1..parts.len() {
+        let .Some(decoded) = percent_decoded(parts[i]) else { return .None }
+        let last = i + 1 == parts.len()
+        let dot = decoded.len() == 1 && decoded[0] == '.'
+        let dots = decoded.len() == 2 && decoded[0] == '.' && decoded[1] == '.'
+        if dot || dots {
+            if dots && !out.is_empty() { out.truncate(out.len() - 1) }
+            // A path that ends in a dot segment keeps the slash before it.
+            if last { out.push(Segment { raw: "", decoded: [] }) }
+        } else {
+            out.push(Segment { raw: parts[i].clone(), decoded })
+        }
+    }
+    if out.len() > 1 && out[out.len() - 1].raw.is_empty() { out.truncate(out.len() - 1) }
+    .Some(out)
+}
+
+/// The bytes a segment stands for, or `None` for a broken escape, an encoded NUL, or an encoded
+/// slash. The original takes the last inside a parameter; the library here answers it `400`
+/// before any route sees it, and refusing keeps both layers agreeing.
+priv fn percent_decoded(segment: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let n = segment.len()
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        if segment.byte(i) != '%' {
+            out.push(segment.byte(i))
+            continue(i + 1)
+        }
+        if i + 2 >= n { return .None }
+        let high = std.num.digit_value(segment.byte(i + 1))
+        let low = std.num.digit_value(segment.byte(i + 2))
+        if high >= 16 || low >= 16 { return .None }
+        let value = high * 16 + low
+        if value == 0 || value == '/' { return .None }
+        out.push(value)
+        continue(i + 3)
+    }
+    .Some(out)
+}
+
+/// The pattern as the library's router is given it: two routes that no request could tell apart
+/// come out equal, so the router's own conflict check stops the server from starting.
+priv fn canonical_pattern(segments: [str]) -> str {
+    let out: Vec<str> = []
+    let parameters: u64 = 0
+    for segment in segments {
+        if is_parameter(segment) {
+            out.push("{p$parameters}")
+            parameters += 1
+        } else {
+            out.push(segment.lower())
+        }
+    }
+    "/${std.text.join(out, "/")}"
+}
