@@ -124,3 +124,11 @@ test "each answer gets its own trace id" {
         assert body_text(not_found()) != body_text(not_found())
     }
 }
+
+test "a JSON answer can have another status, as a list of errors does" {
+    let errors: Vec<Sample> = [Sample { id: 400, name: "invalid-username" }]
+    let res = json(400, errors)
+    assert res.status == 400
+    assert res.content_type == "application/json; charset=utf-8"
+    assert body_text(res) == r#"[{"id":400,"name":"invalid-username"}]"#
+}

@@ -1,7 +1,7 @@
 /// The shapes of answer Kavita v0.9.2 gives, as ASP.NET writes them.
 ///
 /// `X-Frame-Options` and `Content-Security-Policy` are not set here: the server adds them to
-/// every response as it leaves.
+/// responses as they leave.
 namespace kavita.api
 
 const JSON_TYPE: str = "application/json; charset=utf-8"
@@ -10,7 +10,12 @@ const PROBLEM_TYPE: str = "application/problem+json; charset=utf-8"
 
 /// `Ok(value)`.
 pub fn ok_json<T: std.Json>(value: T) -> http.Response {
-    http.Response.json(200, value).with_content_type(JSON_TYPE)
+    json(200, value)
+}
+
+/// A JSON result with another status, such as the `400` that lists errors.
+pub fn json<T: std.Json>(status: u16, value: T) -> http.Response {
+    http.Response.json(status, value).with_content_type(JSON_TYPE)
 }
 
 /// `Ok()`.

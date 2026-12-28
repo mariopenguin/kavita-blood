@@ -1,0 +1,144 @@
+/// Who is asking: a bearer token or an API key, checked against the database as the original
+/// checks them.
+namespace kavita.api
+
+priv const ADMIN_ROLE: str = "Admin"
+priv const LOGIN_ROLE: str = "Login"
+priv const READ_ONLY_ROLE: str = "Read Only"
+
+/// The original writes the access time of a key at most this often.
+priv const KEY_ACCESS_INTERVAL_NS: i64 = 300_000_000_000
+
+pub struct Caller {
+    pub user_id: i64,
+    pub username: str,
+    pub roles: Vec<str>,
+}
+
+pub fn Caller.is_admin(caller: Caller) -> bool {
+    caller.roles.contains(ADMIN_ROLE)
+}
+
+pub fn Caller.is_read_only(caller: Caller) -> bool {
+    caller.roles.contains(READ_ONLY_ROLE)
+}
+
+/// What a request's credentials come to. A refused token and a refused key are told apart
+/// because the original challenges them differently.
+priv enum Identity {
+    Known(Caller),
+    NoCredentials,
+    BadToken,
+    BadKey,
+}
+
+/// The user a request speaks for, or `None` when it carries no credential that holds.
+/// `token_key` is the server's signing key.
+pub fn identify(req: http.Request, token_key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match move authenticate(req, token_key)? {
+        .Known(caller) => .Some(move caller),
+        _ => .None,
+    }
+}
+
+/// An API key, when there is one, is judged alone: a token sent with it is not looked at.
+priv fn authenticate(req: http.Request, token_key: str) -> Identity needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if presented_key(req) is .Some(key) {
+        return match move key_owner(key)? {
+            .Some(caller) => .Known(move caller),
+            .None => .BadKey,
+        }
+    }
+    let .Some(token) = presented_token(req) else { return .NoCredentials }
+    match move token_owner(token, token_key)? {
+        .Some(caller) => .Known(move caller),
+        .None => .BadToken,
+    }
+}
+
+/// The `apiKey` query parameter, under any casing, or else the `x-api-key` header. A parameter
+/// that is there but empty still hides the header, and counts as no key.
+priv fn presented_key(req: http.Request) -> Option<str> {
+    let found: Vec<str> = []
+    // A query that is not text holds no key that could match.
+    let query: str = std.bytes.to_str(req.query()) ?? ""
+    for pair in http.Form.parse(query) {
+        if pair.0.eq_ignore_ascii_case("apiKey") { found.push(pair.1.clone()) }
+    }
+    let key = if found.is_empty() { req.header("x-api-key") ?? "" } else { std.text.join(found, ",") }
+    if key.is_empty() { return .None }
+    .Some(key)
+}
+
+// `req.bearer()` passes over a token with a space in it, which the original calls a bad one.
+priv fn presented_token(req: http.Request) -> Option<str> {
+    let .Some(value) = req.header("Authorization") else { return .None }
+    if value.len() < 7 || !std.bytes.eq_ignore_ascii_case(value, 0, 7, "bearer ") { return .None }
+    // The seventh byte is a space, so the cut cannot fall inside a character.
+    let token = value[7..value.len()].trim()
+    if token.is_empty() { return .None }
+    .Some(token)
+}
+
+priv fn unix_now() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+/// The roles are the token's own, as in the original; the database only says whether the user
+/// still exists, may sign in and has the same security stamp.
+priv fn token_owner(token: str, token_key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(session) = kavita.auth.read(token, token_key, unix_now()) else { return .None }
+    let id = session.user_id
+    let admin = ADMIN_ROLE
+    let login = LOGIN_ROLE
+    // A join, because the SQLite in Blood refuses the same test written as a correlated `EXISTS`.
+    let stamp = sql"SELECT u.SecurityStamp FROM AspNetUsers u JOIN AspNetUserRoles ur ON ur.UserId = u.Id JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE u.Id = $id AND r.Name IN ($admin, $login) LIMIT 1".scalar_opt<str>()?
+    let .Some(current) = stamp else { return .None }
+    if !std.crypto.ct_eq(current, session.stamp) { return .None }
+    .Some(Caller { user_id: id, username: session.username.clone(), roles: session.roles.clone() })
+}
+
+/// The shapes the original makes: 8 to 32 letters and digits, or the GUID of old versions.
+priv fn is_auth_key(key: str) -> bool {
+    let guid = key.len() == 36
+    if !guid && (key.len() < 8 || key.len() > 32) { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        let digit = b >= '0' && b <= '9'
+        let lower = b >= 'a' && b <= 'z'
+        let upper = b >= 'A' && b <= 'Z'
+        if !guid {
+            if !(digit || lower || upper) { return false }
+        } else if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if !(digit || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) {
+            return false
+        }
+    }
+    true
+}
+
+@derive(sql.Row)
+priv struct KeyRow { id: i64, name: str }
+
+@derive(sql.Row)
+priv struct RoleRow { name: str }
+
+/// The user of a key that has not expired and whose owner may sign in, noting the access.
+priv fn key_owner(key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !is_auth_key(key) { return .None }
+    let at = std.sys.Clock.wall()
+    let now = kavita.db.stamp(at)
+    let rows = sql"SELECT u.Id AS id, COALESCE(u.UserName, '') AS name FROM AppUserAuthKey k JOIN AspNetUsers u ON u.Id = k.AppUserId WHERE k.\"Key\" = $key AND (k.ExpiresAtUtc IS NULL OR k.ExpiresAtUtc > $now) LIMIT 1".query_as<KeyRow>()?
+    let .Some(user) = rows.get_view(0) else { return .None }
+    let id = user.id
+    let roles: Vec<str> = []
+    for row in sql"SELECT r.Name AS name FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE ur.UserId = $id AND r.Name IS NOT NULL ORDER BY r.Id".query_as<RoleRow>()? {
+        roles.push(row.name.clone())
+    }
+    if user.name.is_empty() || !(roles.contains(ADMIN_ROLE) || roles.contains(LOGIN_ROLE)) { return .None }
+    let due = kavita.db.stamp(std.time.Timestamp { ns: at.ns - KEY_ACCESS_INTERVAL_NS })
+    // A request with a good key is still answered when the access cannot be noted.
+    sql"UPDATE AppUserAuthKey SET LastAccessedAtUtc = $now WHERE \"Key\" = $key AND (LastAccessedAtUtc IS NULL OR LastAccessedAtUtc < $due)".exec() ?? 0
+    .Some(Caller { user_id: id, username: user.name.clone(), roles })
+}
