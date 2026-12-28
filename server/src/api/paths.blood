@@ -21,19 +21,19 @@ priv fn find_route(table: [Route], method: http.Method, path: [u8]) -> Option<Pa
     let best_literals: Vec<bool> = []
     for at in 0..table.len() {
         if table[at].method != method { continue }
-        let pattern = pattern_segments(table[at].path)
-        if pattern.len() != segments.len() { continue }
+        let count = table[at].segments.len()
+        if count != segments.len() { continue }
         let params: Vec<str> = []
         let literals: Vec<bool> = []
         let matched = loop (i: u64 = 0) {
-            if i == pattern.len() { break true }
-            if is_parameter(pattern[i]) {
+            if i == count { break true }
+            if is_parameter(table[at].segments[i]) {
                 if segments[i].raw.is_empty() { break false }
                 params.push(segments[i].raw.clone())
                 literals.push(false)
             } else {
                 let sent: [u8] = segments[i].decoded.view_of()
-                if sent.len() != pattern[i].len() || !std.bytes.eq_ignore_ascii_case(sent, 0, sent.len(), pattern[i]) { break false }
+                if sent.len() != table[at].segments[i].len() || !std.bytes.eq_ignore_ascii_case(sent, 0, sent.len(), table[at].segments[i]) { break false }
                 literals.push(true)
             }
             continue(i + 1)
@@ -67,6 +67,19 @@ priv fn pattern_segments(path: str) -> Vec<str> {
 
 priv fn is_parameter(segment: str) -> bool {
     segment.starts_with("{") && segment.ends_with("}")
+}
+
+/// Whether the matcher reads a pattern segment as the original would: a literal, or a whole
+/// `{name}`. Catch-alls, constraints and parameters inside a segment would be matched wrongly.
+priv fn is_supported(segment: str) -> bool {
+    if !(segment.contains("{") || segment.contains("}") || segment.contains("*")) { return true }
+    if !is_parameter(segment) || segment.len() < 3 { return false }
+    for i in 1..segment.len() - 1 {
+        let b = segment.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        if !plain { return false }
+    }
+    true
 }
 
 /// The segments of a path after dot segments are removed and one trailing slash is dropped, or
@@ -123,8 +136,7 @@ priv fn percent_decoded(segment: str) -> Option<Vec<u8>> {
 
 /// The pattern as the library's router is given it: two routes that no request could tell apart
 /// come out equal, so the router's own conflict check stops the server from starting.
-priv fn canonical_pattern(path: str) -> str {
-    let segments = pattern_segments(path)
+priv fn canonical_pattern(segments: [str]) -> str {
     let out: Vec<str> = []
     let parameters: u64 = 0
     for segment in segments {

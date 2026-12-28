@@ -86,3 +86,10 @@ test "start-up fails on two routes no request could tell apart" {
     assert !starts([route(.Get, "/api/u/{id}", .Admin, .Health), route(.Get, "/api/U/{name}", .Anyone, .Health)])
     assert starts([route(.Get, "/api/users", .Admin, .Health), route(.Post, "/api/Users", .Anyone, .Health)])
 }
+
+test "start-up fails on a pattern the matcher cannot read yet" {
+    for path in ["/api/{**rest}", "/api/{*rest}", "/api/*rest", "/api/{id:int}", "/api/file.{ext}", "/api/{}", "/api/{a}{b}", "/api/{id"] {
+        assert !starts([route(.Get, path, .Admin, .Health)])
+    }
+    assert starts([route(.Get, "/api/{user_id2}", .Admin, .Health)])
+}

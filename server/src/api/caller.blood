@@ -33,18 +33,18 @@ priv enum Identity {
 }
 
 /// The user a request speaks for, or `None` when it carries no credential that holds.
-/// `token_key` is the server's signing key.
-pub fn identify(req: http.Request, token_key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    match move authenticate(req, token_key)? {
+/// `token_key` is the server's signing key, and `route` is what the log calls the request.
+pub fn identify(req: http.Request, token_key: str, route: str) -> Option<Caller> needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } fails { sql.Error } {
+    match move authenticate(req, token_key, route)? {
         .Known(caller) => .Some(move caller),
         _ => .None,
     }
 }
 
 /// An API key, when there is one, is judged alone: a token sent with it is not looked at.
-priv fn authenticate(req: http.Request, token_key: str) -> Identity needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn authenticate(req: http.Request, token_key: str, route: str) -> Identity needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } fails { sql.Error } {
     if presented_key(req) is .Some(key) {
-        return match move key_owner(key)? {
+        return match move key_owner(key, route)? {
             .Some(caller) => .Known(move caller),
             .None => .BadKey,
         }
@@ -59,20 +59,46 @@ priv fn authenticate(req: http.Request, token_key: str) -> Identity needs { sql.
 /// The `apiKey` query parameter, under any casing, or else the `x-api-key` header. A parameter
 /// that is there but empty still hides the header, and counts as no key.
 priv fn presented_key(req: http.Request) -> Option<str> {
+    let named = false
     let found: Vec<str> = []
     // A query that is not text holds no key that could match.
     let query: str = std.bytes.to_str(req.query()) ?? ""
     for pair in http.Form.parse(query) {
-        if pair.0.eq_ignore_ascii_case("apiKey") { found.push(pair.1.clone()) }
+        if !pair.0.eq_ignore_ascii_case("apiKey") { continue }
+        named = true
+        if !pair.1.is_empty() { found.push(pair.1.clone()) }
     }
-    let key = if found.is_empty() { req.header("x-api-key") ?? "" } else { std.text.join(found, ",") }
+    let key = if named { std.text.join(found, ",") } else { header_values(req, "x-api-key") }
     if key.is_empty() { return .None }
     .Some(key)
 }
 
+/// Every value of a header that is not empty, joined by commas, which is how the original reads
+/// one sent more than once: a second credential spoils the first. `req.header` sees only one.
+priv fn header_values(req: http.Request, name: str) -> str {
+    let rx: [u8] = req.rx.view_of()
+    let lines = req.head().headers
+    let end = lines.off.to_u64() + lines.len.to_u64()
+    let values: Vec<str> = []
+    loop (from = lines.off.to_u64()) {
+        if from >= end || end > rx.len() { break }
+        let rest = std.bytes.Span { off: from.to_u32(), len: (end - from).to_u32() }
+        let .Ok(value) = try http.header_in(rx, rest, name) else { break }
+        let start = value.off.to_u64()
+        let stop = start + value.len.to_u64()
+        if start < from || stop > end { break }
+        // Bytes that are not text stay in, replaced, so that they too spoil the credential.
+        if stop > start { values.push(std.text.from_utf8_lossy(rx[start..stop])) }
+        let next = stop
+        while next < end && rx[next] != '\n' { next += 1 }
+        continue(next + 1)
+    }
+    std.text.join(values, ",")
+}
+
 // `req.bearer()` passes over a token with a space in it, which the original calls a bad one.
 priv fn presented_token(req: http.Request) -> Option<str> {
-    let .Some(value) = req.header("Authorization") else { return .None }
+    let value = header_values(req, "Authorization")
     if value.len() < 7 || !std.bytes.eq_ignore_ascii_case(value, 0, 7, "bearer ") { return .None }
     // The seventh byte is a space, so the cut cannot fall inside a character.
     let token = value[7..value.len()].trim()
@@ -119,17 +145,18 @@ priv fn is_auth_key(key: str) -> bool {
 }
 
 @derive(sql.Row)
-priv struct KeyRow { id: i64, name: str }
+priv struct KeyRow { id: i64, name: str, key_id: i64, due: i64 }
 
 @derive(sql.Row)
 priv struct RoleRow { name: str }
 
 /// The user of a key that has not expired and whose owner may sign in, noting the access.
-priv fn key_owner(key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn key_owner(key: str, route: str) -> Option<Caller> needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } fails { sql.Error } {
     if !is_auth_key(key) { return .None }
     let at = std.sys.Clock.wall()
     let now = kavita.db.stamp(at)
-    let rows = sql"SELECT u.Id AS id, COALESCE(u.UserName, '') AS name FROM AppUserAuthKey k JOIN AspNetUsers u ON u.Id = k.AppUserId WHERE k.\"Key\" = $key AND (k.ExpiresAtUtc IS NULL OR k.ExpiresAtUtc > $now) LIMIT 1".query_as<KeyRow>()?
+    let stale = kavita.db.stamp(std.time.Timestamp { ns: at.ns - KEY_ACCESS_INTERVAL_NS })
+    let rows = sql"SELECT u.Id AS id, COALESCE(u.UserName, '') AS name, k.Id AS key_id, (k.LastAccessedAtUtc IS NULL OR k.LastAccessedAtUtc < $stale) AS due FROM AppUserAuthKey k JOIN AspNetUsers u ON u.Id = k.AppUserId WHERE k.\"Key\" = $key AND (k.ExpiresAtUtc IS NULL OR k.ExpiresAtUtc > $now) LIMIT 1".query_as<KeyRow>()?
     let .Some(user) = rows.get_view(0) else { return .None }
     let id = user.id
     let roles: Vec<str> = []
@@ -137,8 +164,9 @@ priv fn key_owner(key: str) -> Option<Caller> needs { sql.Db, std.sys.Clock } fa
         roles.push(row.name.clone())
     }
     if user.name.is_empty() || !(roles.contains(ADMIN_ROLE) || roles.contains(LOGIN_ROLE)) { return .None }
-    let due = kavita.db.stamp(std.time.Timestamp { ns: at.ns - KEY_ACCESS_INTERVAL_NS })
-    // A request with a good key is still answered when the access cannot be noted.
-    sql"UPDATE AppUserAuthKey SET LastAccessedAtUtc = $now WHERE \"Key\" = $key AND (LastAccessedAtUtc IS NULL OR LastAccessedAtUtc < $due)".exec() ?? 0
+    if user.due != 0 {
+        // A request with a good key is still answered when the access cannot be noted.
+        try { KeyAccess.note(user.key_id, now)? } catch { e => log_database(route, e) }
+    }
     .Some(Caller { user_id: id, username: user.name.clone(), roles })
 }

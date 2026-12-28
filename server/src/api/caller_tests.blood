@@ -4,13 +4,13 @@ priv const LONG_AGO: str = "2000-01-01 00:00:00"
 priv const FAR_AHEAD: str = "2999-01-01 00:00:00"
 
 /// Answers with whoever `identify` says is asking.
-priv layer Probe: http.Exchange needs { sql.Db, std.sys.Clock } {
+priv layer Probe: http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/who", 0)?
     }
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        let .Ok(found) = try identify(req, KEY) else { return .Reply(http.Response.empty(500)) }
+        let .Ok(found) = try identify(req, KEY, "GET /who") else { return .Reply(http.Response.empty(500)) }
         let said = match found {
             .Some(c) => "${c.user_id} ${c.username} ${std.text.join(c.roles, ",")} admin=${c.is_admin()} ro=${c.is_read_only()}",
             .None => "nobody",
@@ -45,7 +45,7 @@ test "a token names its user, with the roles it was issued with" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Probe } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Pleb", "Login"]
             let id = add_user("bob", roles)?
             let token = token_for(id, "bob", roles)?
@@ -67,7 +67,7 @@ test "a token of a user who is gone, changed or may not sign in is refused" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Probe } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login"]
             let gone = add_user("gone", roles)?
             let gone_token = token_for(gone, "gone", roles)?
@@ -99,7 +99,7 @@ test "an API key names its user by query or header, with the stored roles" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Probe } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login", "Read Only"]
             let id = add_user("kim", roles)?
             add_key(id, "abcdEFGH1234", .None)?
@@ -136,28 +136,57 @@ test "an expired key is refused and a used one is marked, at most every five min
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Probe } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
+            provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+                let roles: Vec<str> = ["Login"]
+                let id = add_user("kim", roles)?
+                add_key(id, "expiredKEY12", .Some(LONG_AGO))?
+                add_key(id, "workingKEY12", .None)?
+                assert who_by(http.TestReq.get("/who?apiKey=expiredKEY12"))? == "nobody"
+                assert last_access("expiredKEY12")? == ""
+
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == kavita.db.stamp(std.sys.Clock.wall())
+
+                std.sys.Clock.TestControl.advance(std.time.nanos(240_000_000_000))
+                let first = last_access("workingKEY12")?
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == first
+
+                std.sys.Clock.TestControl.advance(std.time.nanos(120_000_000_000))
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == kavita.db.stamp(std.sys.Clock.wall())
+            }
+        }
+    }
+}
+
+test "a second credential spoils the first, and an empty one does not count" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login"]
             let id = add_user("kim", roles)?
-            add_key(id, "expiredKEY12", .Some(LONG_AGO))?
-            add_key(id, "workingKEY12", .None)?
-            assert who_by(http.TestReq.get("/who?apiKey=expiredKEY12"))? == "nobody"
-            assert last_access("expiredKEY12")? == ""
+            let good = "Bearer ${token_for(id, "kim", roles)?}"
+            let other = "Bearer ${token_for(add_user("bo", roles)?, "bo", roles)?}"
+            add_key(id, "abcdEFGH1234", .None)?
+            let said = "$id kim Login admin=false ro=false"
+            for second in ["Bearer garbage", other, "Basic abcd", good.clone()] {
+                assert who_by(http.TestReq.get("/who").header("Authorization", good).header("Authorization", second))? == "nobody"
+            }
+            assert who_by(http.TestReq.get("/who").header("Authorization", "").header("Authorization", good))? == said
+            assert who_by(http.TestReq.get("/who").header("Authorization", good).header("Authorization", ""))? == said
 
-            let before = kavita.db.stamp(std.sys.Clock.wall())
-            assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
-            let marked = last_access("workingKEY12")?
-            assert marked >= before && marked <= kavita.db.stamp(std.sys.Clock.wall())
-
-            let recent = kavita.db.stamp(std.time.Timestamp { ns: std.sys.Clock.wall().ns - 240_000_000_000 })
-            set_last_access("workingKEY12", recent)?
-            assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
-            assert last_access("workingKEY12")? == recent
-
-            let stale = kavita.db.stamp(std.time.Timestamp { ns: std.sys.Clock.wall().ns - 360_000_000_000 })
-            set_last_access("workingKEY12", stale)?
-            assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
-            assert last_access("workingKEY12")? > before
+            for second in ["AAAAAAAAAAAAAAAA", "abcdEFGH1234"] {
+                assert who_by(http.TestReq.get("/who").header("x-api-key", "abcdEFGH1234").header("X-Api-Key", second))? == "nobody"
+                assert who_by(http.TestReq.get("/who?apiKey=abcdEFGH1234&apikey=$second"))? == "nobody"
+            }
+            assert who_by(http.TestReq.get("/who").header("x-api-key", "").header("x-api-key", "abcdEFGH1234"))? == said
+            assert who_by(http.TestReq.get("/who?apiKey=&apiKey=abcdEFGH1234"))? == said
         }
     }
 }

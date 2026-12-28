@@ -60,7 +60,7 @@ test "each rule against no token, a plain user, a read-only user and admins" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let plain_roles: Vec<str> = ["Pleb", "Login"]
             let ro_roles: Vec<str> = ["Pleb", "Login", "Read Only"]
             let admin_roles: Vec<str> = ["Admin"]
@@ -94,12 +94,13 @@ test "refusals carry the original's headers and bodies" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let none = get("/signed-in", "")
             assert header_of(none, "WWW-Authenticate") == "Bearer"
             assert header_of(none, "X-Frame-Options") == ""
             assert header_of(none, "Content-Security-Policy") == ""
             assert header_of(none, "Content-Type") == ""
+            assert header_of(none, REFUSED) == ""
             assert none.body_text()? == ""
 
             let bad = get("/signed-in", "garbage")
@@ -139,7 +140,7 @@ test "an anonymous route ignores a bad token, and no route or method is an empty
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             assert get("/anyone", "garbage").status == 200
             let unknown = get("/nope", "")
             assert unknown.status == 404
@@ -157,7 +158,7 @@ test "a database that cannot answer is a 500, not a sign-out" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let roles: Vec<str> = ["Login"]
             let token = token_for(add_user("plain", roles)?, "plain", roles)?
             sql.exec_script("DROP TABLE AspNetUserRoles")?
@@ -172,7 +173,7 @@ test "a rule holds for every spelling of its route" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let plain_roles: Vec<str> = ["Login"]
             let admin_roles: Vec<str> = ["Admin"]
             let plain = token_for(add_user("plain", plain_roles)?, "plain", plain_roles)?
@@ -202,7 +203,7 @@ test "a database failure is logged by declared route, with nothing the caller se
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         kavita.db.prepare(dir)?
-        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let roles: Vec<str> = ["Admin"]
             let token = token_for(add_user("admin", roles)?, "admin", roles)?
             assert get("/api/item/1", token).status == 200
@@ -212,6 +213,79 @@ test "a database failure is logged by declared route, with nothing the caller se
             assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /api/item/{id}: database Error.NotFound\n"
         }
     }
+}
+
+priv fn with_key(path: str) -> u16 needs { http.Exchange } {
+    http.call_exchange(http.TestReq.get(path).header("x-api-key", "abcdEFGH1234")).status
+}
+
+test "a locked database neither delays nor fails a request with a key" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        let db = std.path.join(dir, "kavita.db")
+        provide { std.sys.Clock.Test, std.sys.Stdio.Capture } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
+            // As `main` wires them: the access time goes through a database that does not wait.
+            provide { sql.sqlite.Open(db, busy_ms: 0) } {
+                provide { KeyAccessLog } {
+                    provide { sql.sqlite.Open(db, .{}), kavita.Api(settings(), test_table()) } {
+                        let roles: Vec<str> = ["Login"]
+                        add_key(add_user("kim", roles)?, "abcdEFGH1234", .None)?
+                        provide { sql.sqlite.Open(db, .{}) } {
+                            // Another connection takes the write lock and keeps it.
+                            let lock = sql.Db.begin(.Immediate)?
+                            let start = provide { std.sys.Clock.Live } { std.sys.Clock.now() }
+                            assert with_key("/signed-in") == 200
+                            assert provide { std.sys.Clock.Live } { std.sys.Clock.now() } - start < 2_000_000_000
+                            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /signed-in: database Error.Busy\n"
+                            assert with_key("/signed-in") == 200
+                            assert with_key("/anyone") == 200
+                            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /signed-in: database Error.Busy\n"
+                            sql.Db.rollback(lock)?
+                        }
+                        assert with_key("/signed-in") == 200
+                        assert last_access("abcdEFGH1234")? == ""
+                        std.sys.Clock.TestControl.advance(std.time.nanos(61_000_000_000))
+                        assert with_key("/signed-in") == 200
+                        assert last_access("abcdEFGH1234")? == kavita.db.stamp(std.sys.Clock.wall())
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "an open route answers when the caller cannot be looked up, and says why" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let token = token_for(add_user("plain", roles)?, "plain", roles)?
+            sql.exec_script("DROP TABLE AspNetUserRoles")?
+            assert get("/anyone", token).status == 200
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /anyone: database Error.NotFound\n"
+        }
+    }
+}
+
+test "framing headers are left out only where the access check refused" {
+    // A route's own 401 or 403 is framed like any other answer.
+    for status in [401u16, 403u16] {
+        let head = http.ResponseHead.new(status)
+        add_framing(mut head)
+        assert head.header("X-Frame-Options") is .Some("SAMEORIGIN")
+        assert head.header("Content-Security-Policy") is .Some("frame-ancestors 'none';")
+    }
+    let head = http.ResponseHead.new(403)
+    head.headers.set(REFUSED, "1")?
+    add_framing(mut head)
+    assert head.headers.is_empty()
 }
 
 /// Registers no route, as routes are matched after the library's router.
