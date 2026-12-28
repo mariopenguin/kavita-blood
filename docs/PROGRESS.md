@@ -42,7 +42,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.7 Segunda revisión
 - [x] 1.8 No perder copias antiguas si el servidor se reinicia en bucle
 - [x] 1.9 Mensajes claros con el disco lleno y limpieza de restos
-- [ ] 1.10 Comprobar esas correcciones
+- [x] 1.10 Comprobar esas correcciones
+- [ ] 1.11 Copias ilegibles o con fecha futura, y no borrar archivos ajenos
+- [ ] 1.12 Comprobar la 1.11
 
 **2. Contraseñas y sesiones**
 - [x] 2.1 Contraseñas · 2.2 Tokens · 2.3 Formatos antiguos · 2.4 Revisión

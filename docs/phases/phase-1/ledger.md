@@ -70,3 +70,7 @@ Task 4: steps 4.1-4.4 dispatched, worktree task-4.
 Task 1: re-review 1 of 49c71d7: 4 Important and 7 Minor resolved; 1 new Important (a restart loop prunes all older backups). Fix round 2: task-1-fixes-2.md, steps 1.8 and 1.9.
 Ruling: identical copies are discarded and pruning runs last; a loop on a database that changes on every start can still rotate copies — acceptable, those copies differ — costs older backups if wrong.
 Deferred minor: after the clock is set back, a new backup can be pruned before older ones with future dates.
+Task 1: fix round 2 done (9299a66, 02b1744), 143/143 tests; scoped re-review running. Deferred minor: a full disk when the first appsettings.json is written still says 'cannot read or write'.
+Task 1: re-review 2: the 7 items of round 2 done; 2 new Important in the diff (unreadable older backup refuses the start; kavita.db.new deleted unchecked). Fix round 3/5: task-1-fixes-3.md, step 1.11.
+Ruling: the temporary database gets its own unlikely name instead of kavita.db.new, so that no file of the user's can be taken for ours — costs one rename in the code if wrong.
+Ruling: the future-dated backups minor joins this round, same lines of code.
