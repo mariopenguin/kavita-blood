@@ -39,7 +39,10 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.4 Corregir los fallos de la revisión
 - [x] 1.5 Conservar solo las 10 copias de arranque más recientes
 - [x] 1.6 Actualizar puerto y carpetas al arrancar
-- [ ] 1.7 Segunda revisión
+- [x] 1.7 Segunda revisión
+- [ ] 1.8 No perder copias antiguas si el servidor se reinicia en bucle
+- [ ] 1.9 Mensajes claros con el disco lleno y limpieza de restos
+- [ ] 1.10 Comprobar esas correcciones
 
 **2. Contraseñas y sesiones**
 - [x] 2.1 Contraseñas · 2.2 Tokens · 2.3 Formatos antiguos · 2.4 Revisión

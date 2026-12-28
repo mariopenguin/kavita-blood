@@ -67,3 +67,6 @@ Task 3b: complete (commits faa8a6f..994e8c0, scoped re-review approved). Deferre
 - sql.Error at start-up needs a clear message.
 Task 1: fix round 1 done (49c71d7), merged with 3b in the development branch; scoped re-review running. 3b scoped re-review running.
 Task 4: steps 4.1-4.4 dispatched, worktree task-4.
+Task 1: re-review 1 of 49c71d7: 4 Important and 7 Minor resolved; 1 new Important (a restart loop prunes all older backups). Fix round 2: task-1-fixes-2.md, steps 1.8 and 1.9.
+Ruling: identical copies are discarded and pruning runs last; a loop on a database that changes on every start can still rotate copies — acceptable, those copies differ — costs older backups if wrong.
+Deferred minor: after the clock is set back, a new backup can be pruned before older ones with future dates.
