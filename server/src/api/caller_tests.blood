@@ -1,0 +1,192 @@
+namespace kavita.api
+
+priv const LONG_AGO: str = "2000-01-01 00:00:00"
+priv const FAR_AHEAD: str = "2999-01-01 00:00:00"
+
+/// Answers with whoever `identify` says is asking.
+priv layer Probe: http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/who", 0)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let .Ok(found) = try identify(req, KEY, "GET /who") else { return .Reply(http.Response.empty(500)) }
+        let said = match found {
+            .Some(c) => "${c.user_id} ${c.username} ${std.text.join(c.roles, ",")} admin=${c.is_admin()} ro=${c.is_read_only()}",
+            .None => "nobody",
+        }
+        .Reply(http.Response.text(200, move said))
+    }
+}
+
+priv fn who(token: str) -> str needs { http.Exchange } fails { std.Malformed } {
+    get("/who", token).body_text()?
+}
+
+priv fn who_by(req: http.TestReq) -> str needs { http.Exchange } fails { std.Malformed } {
+    http.call_exchange(req).body_text()?
+}
+
+priv fn add_key(user: i64, key: str, expires: Option<str>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO AppUserAuthKey (\"Key\", Name, CreatedAtUtc, ExpiresAtUtc, Provider, AppUserId) VALUES ($key, 'k', $LONG_AGO, $expires, 1, $user)".exec()?
+}
+
+priv fn last_access(key: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(LastAccessedAtUtc, '') FROM AppUserAuthKey WHERE \"Key\" = $key".scalar<str>()?
+}
+
+priv fn set_last_access(key: str, at: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AppUserAuthKey SET LastAccessedAtUtc = $at WHERE \"Key\" = $key".exec()?
+}
+
+test "a token names its user, with the roles it was issued with" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+            let roles: Vec<str> = ["Pleb", "Login"]
+            let id = add_user("bob", roles)?
+            let token = token_for(id, "bob", roles)?
+            assert who(token)? == "$id bob Pleb,Login admin=false ro=false"
+            // The scheme's name is read without regard to case.
+            assert who_by(http.TestReq.get("/who").header("Authorization", "bearer $token"))? == "$id bob Pleb,Login admin=false ro=false"
+            let claimed: Vec<str> = ["Admin", "Read Only"]
+            assert who(token_for(id, "bob", claimed)?)? == "$id bob Admin,Read Only admin=true ro=true"
+            // Role names are matched exactly.
+            let odd: Vec<str> = ["admin", "read only"]
+            assert who(token_for(id, "bob", odd)?)? == "$id bob admin,read only admin=false ro=false"
+        }
+    }
+}
+
+test "a token of a user who is gone, changed or may not sign in is refused" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+            let roles: Vec<str> = ["Login"]
+            let gone = add_user("gone", roles)?
+            let gone_token = token_for(gone, "gone", roles)?
+            let _ = sql"DELETE FROM AspNetUsers WHERE Id = $gone".exec()?
+            assert who(gone_token)? == "nobody"
+
+            let changed = add_user("changed", roles)?
+            let changed_token = token_for(changed, "changed", roles)?
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'OTHER' WHERE Id = $changed".exec()?
+            assert who(changed_token)? == "nobody"
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = NULL WHERE Id = $changed".exec()?
+            assert who(changed_token)? == "nobody"
+
+            let pleb: Vec<str> = ["Pleb"]
+            let barred = add_user("barred", pleb)?
+            assert who(token_for(barred, "barred", roles)?)? == "nobody"
+
+            assert who("")? == "nobody"
+            assert who("not.a.token")? == "nobody"
+            assert who_by(http.TestReq.get("/who").header("Authorization", "Basic abcd"))? == "nobody"
+            assert who_by(http.TestReq.get("/who").header("Authorization", "Bearerñ x"))? == "nobody"
+        }
+    }
+}
+
+test "an API key names its user by query or header, with the stored roles" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+            let roles: Vec<str> = ["Login", "Read Only"]
+            let id = add_user("kim", roles)?
+            add_key(id, "abcdEFGH1234", .None)?
+            add_key(id, "12345678-1234-abcd-ABCD-123456789012", .Some(FAR_AHEAD))?
+            add_key(id, "bad key!", .None)?
+            let said = "$id kim Login,Read Only admin=false ro=true"
+            assert who_by(http.TestReq.get("/who?apiKey=abcdEFGH1234"))? == said
+            assert who_by(http.TestReq.get("/who?x=1&apikey=abcdEFGH1234"))? == said
+            assert who_by(http.TestReq.get("/who").header("X-Api-Key", "abcdEFGH1234"))? == said
+            // The GUIDs of old versions are still keys.
+            assert who_by(http.TestReq.get("/who?apiKey=12345678-1234-abcd-ABCD-123456789012"))? == said
+            // A stored key of another shape is not accepted.
+            assert who_by(http.TestReq.get("/who?apiKey=bad%20key!"))? == "nobody"
+            assert who_by(http.TestReq.get("/who?apiKey=abcdEFGH9999"))? == "nobody"
+
+            // A key, good or bad, is preferred to a token, and an empty query value hides the header.
+            let token = token_for(id, "kim", roles)?
+            assert who_by(http.TestReq.get("/who?apiKey=abcdEFGH9999").bearer(token))? == "nobody"
+            assert who_by(http.TestReq.get("/who?apiKey=").header("x-api-key", "abcdEFGH1234"))? == "nobody"
+            assert who_by(http.TestReq.get("/who?apiKey=").bearer(token))? == said
+            assert who_by(http.TestReq.get("/who").header("x-api-key", "").bearer(token))? == said
+
+            let pleb: Vec<str> = ["Pleb"]
+            add_key(add_user("barred", pleb)?, "barredKEY123", .None)?
+            assert who_by(http.TestReq.get("/who?apiKey=barredKEY123"))? == "nobody"
+            assert last_access("barredKEY123")? == ""
+        }
+    }
+}
+
+test "an expired key is refused and a used one is marked, at most every five minutes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
+            provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+                let roles: Vec<str> = ["Login"]
+                let id = add_user("kim", roles)?
+                add_key(id, "expiredKEY12", .Some(LONG_AGO))?
+                add_key(id, "workingKEY12", .None)?
+                assert who_by(http.TestReq.get("/who?apiKey=expiredKEY12"))? == "nobody"
+                assert last_access("expiredKEY12")? == ""
+
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == kavita.db.stamp(std.sys.Clock.wall())
+
+                std.sys.Clock.TestControl.advance(std.time.nanos(240_000_000_000))
+                let first = last_access("workingKEY12")?
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == first
+
+                std.sys.Clock.TestControl.advance(std.time.nanos(120_000_000_000))
+                assert who_by(http.TestReq.get("/who?apiKey=workingKEY12"))? != "nobody"
+                assert last_access("workingKEY12")? == kavita.db.stamp(std.sys.Clock.wall())
+            }
+        }
+    }
+}
+
+test "a second credential spoils the first, and an empty one does not count" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("caller")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
+            let roles: Vec<str> = ["Login"]
+            let id = add_user("kim", roles)?
+            let good = "Bearer ${token_for(id, "kim", roles)?}"
+            let other = "Bearer ${token_for(add_user("bo", roles)?, "bo", roles)?}"
+            add_key(id, "abcdEFGH1234", .None)?
+            let said = "$id kim Login admin=false ro=false"
+            for second in ["Bearer garbage", other, "Basic abcd", good.clone()] {
+                assert who_by(http.TestReq.get("/who").header("Authorization", good).header("Authorization", second))? == "nobody"
+            }
+            assert who_by(http.TestReq.get("/who").header("Authorization", "").header("Authorization", good))? == said
+            assert who_by(http.TestReq.get("/who").header("Authorization", good).header("Authorization", ""))? == said
+
+            for second in ["AAAAAAAAAAAAAAAA", "abcdEFGH1234"] {
+                assert who_by(http.TestReq.get("/who").header("x-api-key", "abcdEFGH1234").header("X-Api-Key", second))? == "nobody"
+                assert who_by(http.TestReq.get("/who?apiKey=abcdEFGH1234&apikey=$second"))? == "nobody"
+            }
+            assert who_by(http.TestReq.get("/who").header("x-api-key", "").header("x-api-key", "abcdEFGH1234"))? == said
+            assert who_by(http.TestReq.get("/who?apiKey=&apiKey=abcdEFGH1234"))? == said
+        }
+    }
+}

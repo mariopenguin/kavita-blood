@@ -1,38 +1,33 @@
 /// Kavita server entry point.
 namespace kavita
 
-const ROUTE_HEALTH: u32 = 1
+/// Matches the backlog `http.serve` listens with.
+priv const BACKLOG: i32 = 1024
 
-/// Every HTTP route the server answers.
-pub layer Api: http.Exchange {
+/// The value Kavita gives `IpAddresses` to mean every address.
+priv const DEFAULT_IP_ADDRESSES: str = "0.0.0.0,::"
+
+/// The HTTP server over `table`. The settings and the database are opened once, at start-up.
+pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.api.KeyAccess } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/api/health", ROUTE_HEALTH)?
+        kavita.api.add_routes(table.view_of(), mut b)?
     }
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
-        match req.route_id {
-            ROUTE_HEALTH => .Reply(plain(200, move "Ok")),
-            _ => .Reply(http.Response.empty(404)),
-        }
+        .Reply(kavita.api.respond(table.view_of(), req, settings.token_key))
     }
 
-    /// Kavita forbids framing on every response, whatever the route.
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
-        head.headers.set("X-Frame-Options", "SAMEORIGIN") ?? ()
-        head.headers.set("Content-Security-Policy", "frame-ancestors 'none';") ?? ()
+        kavita.api.add_framing(mut head)
     }
 }
 
-/// A plain-text answer with the charset ASP.NET always states.
-pub fn plain(status: u16, move text: str) -> http.Response {
-    http.Response.text(status, move text).with_content_type("text/plain; charset=utf-8")
-}
-
-pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None, Api } {
+pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
+        // Before anything is logged: a log reader that has gone away must not end the server.
+        std.sys.Process.ignore_sigpipe()
         let dir = std.sys.Env.var_non_empty("KAVITA_CONFIG") ?? "config"
-        let port = try { start(dir)? } catch {
+        let settings = try { start(dir)? } catch {
             kavita.db.DbRefused.WrongVersion { found } => {
                 std.sys.Stdio.eprintln("$dir/kavita.db was left untouched: its last migration is '$found', not Kavita v0.9.2's")
                 return 1
@@ -54,15 +49,85 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 return 1
             }
         }
-        std.sys.Stdio.eprintln("Kavita (Blood) listening on http://127.0.0.1:$port")
-        http.serve_exchange(port)?
+        let port = settings.port
+        let .Some(address) = listen_address(settings.ip_addresses, port) else {
+            std.sys.Stdio.eprintln("IpAddresses in $dir/appsettings.json is '${settings.ip_addresses}': this server listens on one address, or on every one when it is empty")
+            return 1
+        }
+        let db = std.path.join(dir, "kavita.db")
+        // Two ways into the database: noting a key's access gives up at once when another writer
+        // holds it, while every other statement waits its turn.
+        provide { sql.sqlite.Open(db, busy_ms: 0) } {
+            provide { kavita.api.KeyAccessLog } {
+                provide { sql.sqlite.Open(db, .{}), Api(settings, kavita.api.route_table()) } {
+                    let listener = try { open_listener(address, means_every_address(settings.ip_addresses))? } catch {
+                        ListenFailed { message } => {
+                            std.sys.Stdio.eprintln(message)
+                            return 1
+                        }
+                    }
+                    defer { std.sys.Net.close(move listener) ?? () }
+                    // "Every address" may have fallen back to IPv4, so only a chosen one is named.
+                    let place = if means_every_address(settings.ip_addresses) { "every address, port $port" } else { std.sys.SocketAddr.text(address) }
+                    std.sys.Stdio.eprintln("Kavita (Blood) listening on $place")
+                    http.serve_exchange_on(listener, http.ServeOptions {})?
+                }
+            }
+        }
     }
     0
 }
 
-/// Gets the config folder ready and returns the port to serve on.
-priv fn start(dir: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SettingsRefused, kavita.db.DbRefused } {
+/// Gets the config folder ready and returns its settings.
+priv fn start(dir: str) -> Settings needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SettingsRefused, kavita.db.DbRefused } {
     let settings = load_settings(dir)?
     kavita.db.prepare(dir)?
-    settings.port
+    settings
+}
+
+priv fn means_every_address(ip_addresses: str) -> bool {
+    ip_addresses.is_empty() || ip_addresses == DEFAULT_IP_ADDRESSES
+}
+
+/// Where to listen for the `IpAddresses` setting, or `None` when it asks for something else than
+/// one address or all of them. Listening somewhere else instead could expose the server.
+priv fn listen_address(ip_addresses: str, port: u16) -> Option<std.sys.SocketAddr> {
+    // The IPv6 wildcard takes IPv4 too, as the original's "any address" does.
+    if means_every_address(ip_addresses) { return .Some(std.sys.SocketAddr.unspecified_v6(port)) }
+    let named: Vec<str> = []
+    for part in ip_addresses.split(",") {
+        if !part.trim().is_empty() { named.push(part.trim()) }
+    }
+    if named.len() != 1 { return .None }
+    (try std.sys.SocketAddr.parse_ip(named[0], port)).ok()
+}
+
+priv struct ListenFailed {
+    message: str,
+}
+
+priv fn listen_failed(address: std.sys.SocketAddr, e: std.sys.IoError) -> ListenFailed {
+    ListenFailed { message: "cannot listen on ${std.sys.SocketAddr.text(address)}: ${e.kind}" }
+}
+
+/// A host without IPv6 still has to serve "every address", which the original then takes to
+/// mean every IPv4 one.
+priv fn open_listener(address: std.sys.SocketAddr, every: bool) -> std.os.Fd needs { std.sys.Net } fails { ListenFailed } {
+    let dual: Option<bool> = if address.is_v6() { .Some(false) } else { .None }
+    try {
+        std.sys.Net.listen(address, std.sys.ListenOptions { backlog: BACKLOG, v6_only: dual })?
+    } catch {
+        // EAFNOSUPPORT and EADDRNOTAVAIL: there is no IPv6 here. A port in use stays an error.
+        e => {
+            let no_ipv6 = match e.kind {
+                .Other { code } => code == 97 || code == 99,
+                _ => false,
+            }
+            if !(every && no_ipv6) { fail listen_failed(address, e) }
+            let fallback = std.sys.SocketAddr.unspecified(address.port())
+            try { std.sys.Net.listen(fallback, std.sys.ListenOptions { backlog: BACKLOG })? } catch {
+                second => fail listen_failed(fallback, second),
+            }
+        },
+    }
 }

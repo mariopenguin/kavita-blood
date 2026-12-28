@@ -1,0 +1,145 @@
+/// Every route and who may call it. A new route is a row in `route_table`, a variant of
+/// `Action` and its arm in `run`; the compiler refuses a row without an access rule and an
+/// action without an arm.
+namespace kavita.api
+
+/// Who may call a route. The original's `[Authorize]`, its admin policy and its
+/// `[DisallowRole("Read Only")]`, in the combinations a route can have.
+@derive(Copy)
+pub enum Access {
+    Anyone,
+    SignedIn,
+    Admin,
+    /// Signed in, and not read-only.
+    NotReadOnly,
+    AdminNotReadOnly,
+}
+
+/// What a route does once its rule has let the request through.
+@derive(Copy)
+pub enum Action {
+    Health,
+}
+
+pub struct Route {
+    pub method: http.Method,
+    pub path: str,
+    pub access: Access,
+    pub action: Action,
+    /// `path` split once, so that no request has to.
+    priv segments: Vec<str>,
+}
+
+/// Marks a refusal of the access check on its way to `add_framing`, which removes it.
+priv const REFUSED: str = "X-Kavita-Refused"
+
+priv fn route(method: http.Method, path: str, access: Access, action: Action) -> Route {
+    Route { method, path: path.clone(), access, action, segments: pattern_segments(path) }
+}
+
+pub fn route_table() -> Vec<Route> {
+    [
+        route(.Get, "/api/health", .Anyone, .Health),
+    ]
+}
+
+/// Gives the router every pattern, only for it to refuse routes that collide: `respond` does
+/// the matching. Patterns the matcher cannot read are refused here too, so none is served.
+pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    for i in 0..table.len() {
+        for segment in table[i].segments {
+            if !is_supported(segment) {
+                fail http.RouteConflict.InvalidPattern { index: i, path: table[i].path.clone(), reason: "a segment must be a literal or a whole {name}" }
+            }
+        }
+        let pattern = canonical_pattern(table[i].segments.view_of())
+        b.add(table[i].method, pattern, i.to_u32())?
+    }
+}
+
+/// The answer to a request: the route's rule first, and its action only if the rule holds.
+pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } {
+    // The original answers a wrong method like an unknown path, with an empty `404`.
+    let .Some(found) = find_route(table, req.method(), req.path()) else { return http.Response.empty(404) }
+    let at = found.at
+    // Only what the table says: a request can hold keys and passwords.
+    let name = "${table[at].method.name()} ${table[at].path}"
+    try {
+        answer_route(table[at].access, table[at].action, found.params, req, token_key, name)?
+    } catch {
+        e => {
+            log_database(name, e)
+            // Not a `401`: a client would take that as the end of its session.
+            http.Response.empty(500)
+        },
+    }
+}
+
+/// The one line a database failure leaves: the route and the error's kind.
+priv fn log_database(route: str, e: sql.Error) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$route: database $e")
+}
+
+/// Kavita forbids framing on every answer but the refusals of its access check, which it sends
+/// before the step that adds these headers. A `401` or `403` from anywhere else is framed.
+pub fn add_framing(mut head: http.ResponseHead) {
+    if head.headers.contains(REFUSED) {
+        head.headers.remove(REFUSED)
+        return
+    }
+    head.headers.set("X-Frame-Options", "SAMEORIGIN") ?? ()
+    head.headers.set("Content-Security-Policy", "frame-ancestors 'none';") ?? ()
+}
+
+priv fn refused(move res: http.Response) -> http.Response {
+    res.with_header(REFUSED, "1")
+}
+
+priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } fails { sql.Error } {
+    // An open route still learns who is asking, and neither a bad credential nor a failure to
+    // look one up closes it.
+    if access is .Anyone {
+        let caller = try { identify(req, token_key, name)? } catch {
+            e => {
+                log_database(name, e)
+                .None
+            },
+        }
+        return run(action, caller, params, req)
+    }
+
+    let caller = match move authenticate(req, token_key, name)? {
+        .Known(caller) => caller,
+        .NoCredentials => return refused(unauthorized()),
+        .BadToken => return refused(unauthorized().with_header("WWW-Authenticate", "Bearer error=\"invalid_token\"")),
+        .BadKey => return refused(http.Response.empty(401)),
+    }
+    // The admin rule comes first: the original decides it before its read-only filter runs.
+    let (admin_only, writes) = match access {
+        .Anyone | .SignedIn => (false, false),
+        .Admin => (true, false),
+        .NotReadOnly => (false, true),
+        .AdminNotReadOnly => (true, true),
+    }
+    if admin_only && !caller.is_admin() { return refused(forbidden()) }
+    if writes && caller.is_read_only() { return read_only_refusal(caller.user_id)? }
+    run(action, .Some(move caller), params, req)
+}
+
+/// `caller` is `.None` only on an `Anyone` route. `params` are the path's parameters in order,
+/// and `req.param` does not see them. They are still percent-encoded as they were sent, so a
+/// handler that takes free text from one must percent-decode it first. A handler that needs
+/// services or can fail adds them to this signature, and to `respond`'s.
+priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, _req: http.Request) -> http.Response {
+    match action {
+        .Health => text(200, "Ok"),
+    }
+}
+
+/// `[DisallowRole]` answers `400`, so that the client does not sign the user out, in the user's
+/// language and without the charset the other messages state.
+priv fn read_only_refusal(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let locale = sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? "en"
+    let message = translate("permission-denied", locale)
+    http.Response.text(400, move message).with_content_type("text/plain")
+}

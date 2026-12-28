@@ -1,0 +1,17 @@
+namespace kavita.api
+
+test "a key is tried once a minute, and no more keys are remembered than fit" {
+    let tried: Vec<Attempt> = []
+    assert admit(mut tried, 1, 0)
+    assert !admit(mut tried, 1, 59_999_999_999)
+    assert admit(mut tried, 1, 60_000_000_000)
+    for id in 2..1025 {
+        assert admit(mut tried, id.to_i64(), 60_000_000_000)
+    }
+    // Full: a new key waits rather than push one out, which would then be tried twice.
+    assert !admit(mut tried, 9999, 60_000_000_000)
+    assert !admit(mut tried, 1, 60_000_000_000)
+    assert tried.len() == 1024
+    assert admit(mut tried, 9999, 120_000_000_000)
+    assert tried.len() == 1024
+}

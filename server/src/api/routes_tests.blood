@@ -1,0 +1,305 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv const KEY: str = "0123456789012345678901234567890123456789012345678901234567890123"
+
+/// A route per rule; no real route needs most of them yet.
+priv fn test_table() -> Vec<Route> {
+    [
+        route(.Get, "/anyone", .Anyone, .Health),
+        route(.Get, "/signed-in", .SignedIn, .Health),
+        route(.Get, "/admin", .Admin, .Health),
+        route(.Get, "/writer", .NotReadOnly, .Health),
+        route(.Get, "/admin-writer", .AdminNotReadOnly, .Health),
+        route(.Get, "/api/something", .Admin, .Health),
+        route(.Get, "/api/item/{id}", .Admin, .Health),
+    ]
+}
+
+priv fn settings() -> kavita.Settings {
+    kavita.Settings { token_key: KEY, port: 5000, ip_addresses: "", base_url: "/", cache_mb: 75 }
+}
+
+/// A user as the original would have stored one, holding the security stamp `STAMP-<name>`.
+priv fn add_user(name: str, roles: Vec<str>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let stamp = "STAMP-$name"
+    let day = "2026-01-01 00:00:00"
+    let id = sql"INSERT INTO AspNetUsers (UserName, SecurityStamp, AccessFailedCount, AgeRestriction, AgeRestrictionIncludeUnknowns, Created, CreatedUtc, EmailConfirmed, HasRunScrobbleEventGeneration, LastActive, LastActiveUtc, LockoutEnabled, PhoneNumberConfirmed, RowVersion, ScrobbleEventGenerationRan, TwoFactorEnabled) VALUES ($name, $stamp, 0, 0, 0, $day, $day, 1, 0, $day, $day, 1, 0, 0, $day, 0) RETURNING Id".scalar<i64>()?
+    for role in roles {
+        let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) SELECT $id, Id FROM AspNetRoles WHERE Name = $role".exec()?
+    }
+    id
+}
+
+priv fn set_locale(user: i64, locale: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO AppUserPreferences (AppUserId, Locale, AutoCloseMenu, BlurUnreadSummaries, BookReaderFontSize, BookReaderImmersiveMode, BookReaderLayoutMode, BookReaderLineSpacing, BookReaderMargin, BookReaderReadingDirection, BookReaderTapToPaginate, CollapseSeriesRelationships, DataSaver, EmulateBook, LayoutMode, NoTransitions, PageSplitOption, PdfScrollMode, PdfSpreadMode, PdfTheme, PromptForDownloadSize, ReaderMode, ReadingDirection, ScalingOption, ShareReviews, ShowScreenHints, SwipeToPaginate) VALUES ($user, $locale, 0, 0, 100, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)".exec()?
+}
+
+/// A token as sign-in would issue it now for the user `add_user` made.
+priv fn token_for(id: i64, name: str, roles: Vec<str>) -> str needs { std.sys.Clock } fails { kavita.auth.TokenError } {
+    let session = kavita.auth.Session { user_id: id, username: name.clone(), stamp: "STAMP-$name", roles: roles.clone() }
+    kavita.auth.issue(session, KEY, unix_now())?
+}
+
+priv fn get(path: str, token: str) -> http.TestRes needs { http.Exchange } {
+    let req = http.TestReq.get(path)
+    if token.is_empty() { return http.call_exchange(req) }
+    http.call_exchange(req.bearer(token))
+}
+
+priv fn header_of(res: http.TestRes, name: str) -> str {
+    match res.header(name) {
+        .Some(value) => value.to_owned(),
+        .None => "",
+    }
+}
+
+test "each rule against no token, a plain user, a read-only user and admins" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let plain_roles: Vec<str> = ["Pleb", "Login"]
+            let ro_roles: Vec<str> = ["Pleb", "Login", "Read Only"]
+            let admin_roles: Vec<str> = ["Admin"]
+            let ro_admin_roles: Vec<str> = ["Admin", "Read Only"]
+            let plain = token_for(add_user("plain", plain_roles)?, "plain", plain_roles)?
+            let ro = token_for(add_user("ro", ro_roles)?, "ro", ro_roles)?
+            let admin = token_for(add_user("admin", admin_roles)?, "admin", admin_roles)?
+            let ro_admin = token_for(add_user("roadmin", ro_admin_roles)?, "roadmin", ro_admin_roles)?
+
+            let cases: Vec<(str, u16, u16, u16, u16, u16)> = [
+                ("/anyone", 200, 200, 200, 200, 200),
+                ("/signed-in", 401, 200, 200, 200, 200),
+                ("/admin", 401, 403, 403, 200, 200),
+                ("/writer", 401, 200, 400, 200, 400),
+                ("/admin-writer", 401, 403, 403, 200, 400),
+            ]
+            for (path, none, as_plain, as_ro, as_admin, as_ro_admin) in cases {
+                assert get(path, "").status == none
+                assert get(path, plain).status == as_plain
+                assert get(path, ro).status == as_ro
+                assert get(path, admin).status == as_admin
+                assert get(path, ro_admin).status == as_ro_admin
+            }
+        }
+    }
+}
+
+test "refusals carry the original's headers and bodies" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let none = get("/signed-in", "")
+            assert header_of(none, "WWW-Authenticate") == "Bearer"
+            assert header_of(none, "X-Frame-Options") == ""
+            assert header_of(none, "Content-Security-Policy") == ""
+            assert header_of(none, "Content-Type") == ""
+            assert header_of(none, REFUSED) == ""
+            assert none.body_text()? == ""
+
+            let bad = get("/signed-in", "garbage")
+            assert bad.status == 401
+            assert bad.headers_all("WWW-Authenticate") == ["Bearer error=\"invalid_token\""]
+            assert header_of(bad, "X-Frame-Options") == ""
+
+            // A refused API key is challenged by nothing at all.
+            let bad_key = http.call_exchange(http.TestReq.get("/signed-in").header("x-api-key", "AAAAAAAAAAAAAAAA"))
+            assert bad_key.status == 401
+            assert header_of(bad_key, "WWW-Authenticate") == ""
+            assert header_of(bad_key, "X-Frame-Options") == ""
+
+            let ro_roles: Vec<str> = ["Login", "Read Only"]
+            let id = add_user("ro", ro_roles)?
+            let ro = token_for(id, "ro", ro_roles)?
+            let denied = get("/writer", ro)
+            assert denied.status == 400
+            assert header_of(denied, "Content-Type") == "text/plain"
+            assert header_of(denied, "X-Frame-Options") == "SAMEORIGIN"
+            assert denied.body_text()? == "You are not permitted to this operation"
+            set_locale(id, "es")?
+            assert get("/writer", ro).body_text()? == "No estás autorizado a realizar esta operación"
+
+            let forbidden = get("/admin", ro)
+            assert forbidden.status == 403
+            assert header_of(forbidden, "X-Frame-Options") == ""
+            assert header_of(forbidden, "Content-Security-Policy") == ""
+            assert forbidden.body_text()? == ""
+        }
+    }
+}
+
+test "an anonymous route ignores a bad token, and no route or method is an empty 404" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            assert get("/anyone", "garbage").status == 200
+            let unknown = get("/nope", "")
+            assert unknown.status == 404
+            assert header_of(unknown, "X-Frame-Options") == "SAMEORIGIN"
+            let method = http.call_exchange(http.TestReq.delete("/signed-in"))
+            assert method.status == 404
+            assert header_of(method, "Allow") == ""
+        }
+    }
+}
+
+test "a database that cannot answer is a 500, not a sign-out" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let token = token_for(add_user("plain", roles)?, "plain", roles)?
+            sql.exec_script("DROP TABLE AspNetUserRoles")?
+            assert get("/signed-in", token).status == 500
+        }
+    }
+}
+
+test "a rule holds for every spelling of its route" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let plain_roles: Vec<str> = ["Login"]
+            let admin_roles: Vec<str> = ["Admin"]
+            let plain = token_for(add_user("plain", plain_roles)?, "plain", plain_roles)?
+            let admin = token_for(add_user("admin", admin_roles)?, "admin", admin_roles)?
+            for path in ["/api/something", "/API/Something", "/api/something/", "/api/%73omething", "/api/./something", "/api/x/../SOMETHING", "/api/%2e/something", "/api/x/%2E%2E/something", "/api/item/AbC", "/API/Item/AbC/"] {
+                assert get(path, "").status == 401
+                assert get(path, plain).status == 403
+                assert get(path, admin).status == 200
+            }
+            for path in ["/api/something//", "//api/something", "/api/item//", "/api/item/a/b"] {
+                assert get(path, "").status == 404
+                assert get(path, admin).status == 404
+            }
+            assert http.call_exchange(http.TestReq.head("/api/something").bearer(admin)).status == 404
+            // The library refuses an encoded slash itself, whoever asks.
+            for path in ["/api%2Fsomething", "/api/item/a%2Fb"] {
+                assert get(path, "").status == 400
+                assert get(path, admin).status == 400
+            }
+        }
+    }
+}
+
+test "a database failure is logged by declared route, with nothing the caller sent" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let roles: Vec<str> = ["Admin"]
+            let token = token_for(add_user("admin", roles)?, "admin", roles)?
+            assert get("/api/item/1", token).status == 200
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == ""
+            sql.exec_script("DROP TABLE AspNetUserRoles")?
+            assert get("/API/Item/SecretValue/?note=hidden", token).status == 500
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /api/item/{id}: database Error.NotFound\n"
+        }
+    }
+}
+
+priv fn with_key(path: str) -> u16 needs { http.Exchange } {
+    http.call_exchange(http.TestReq.get(path).header("x-api-key", "abcdEFGH1234")).status
+}
+
+test "a locked database neither delays nor fails a request with a key" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        let db = std.path.join(dir, "kavita.db")
+        provide { std.sys.Clock.Test, std.sys.Stdio.Capture } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
+            // As `main` wires them: the access time goes through a database that does not wait.
+            provide { sql.sqlite.Open(db, busy_ms: 0) } {
+                provide { KeyAccessLog } {
+                    provide { sql.sqlite.Open(db, .{}), kavita.Api(settings(), test_table()) } {
+                        let roles: Vec<str> = ["Login"]
+                        add_key(add_user("kim", roles)?, "abcdEFGH1234", .None)?
+                        provide { sql.sqlite.Open(db, .{}) } {
+                            // Another connection takes the write lock and keeps it.
+                            let lock = sql.Db.begin(.Immediate)?
+                            let start = provide { std.sys.Clock.Live } { std.sys.Clock.now() }
+                            assert with_key("/signed-in") == 200
+                            assert provide { std.sys.Clock.Live } { std.sys.Clock.now() } - start < 2_000_000_000
+                            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /signed-in: database Error.Busy\n"
+                            assert with_key("/signed-in") == 200
+                            assert with_key("/anyone") == 200
+                            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /signed-in: database Error.Busy\n"
+                            sql.Db.rollback(lock)?
+                        }
+                        assert with_key("/signed-in") == 200
+                        assert last_access("abcdEFGH1234")? == ""
+                        std.sys.Clock.TestControl.advance(std.time.nanos(61_000_000_000))
+                        assert with_key("/signed-in") == 200
+                        assert last_access("abcdEFGH1234")? == kavita.db.stamp(std.sys.Clock.wall())
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "an open route answers when the caller cannot be looked up, and says why" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let token = token_for(add_user("plain", roles)?, "plain", roles)?
+            sql.exec_script("DROP TABLE AspNetUserRoles")?
+            assert get("/anyone", token).status == 200
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /anyone: database Error.NotFound\n"
+        }
+    }
+}
+
+test "framing headers are left out only where the access check refused" {
+    // A route's own 401 or 403 is framed like any other answer.
+    for status in [401u16, 403u16] {
+        let head = http.ResponseHead.new(status)
+        add_framing(mut head)
+        assert head.header("X-Frame-Options") is .Some("SAMEORIGIN")
+        assert head.header("Content-Security-Policy") is .Some("frame-ancestors 'none';")
+    }
+    let head = http.ResponseHead.new(403)
+    head.headers.set(REFUSED, "1")?
+    add_framing(mut head)
+    assert head.headers.is_empty()
+}
+
+/// Registers no route, as routes are matched after the library's router.
+priv layer Unrouted: http.Exchange {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(200, "${req.body_bytes().len()}"))
+    }
+}
+
+test "a request the library's router does not know still arrives with its body" {
+    provide { Unrouted } {
+        let res = http.call_exchange(http.TestReq.post("/API/Anything/").body_text("12345"))
+        assert res.body_text()? == "5"
+    }
+}

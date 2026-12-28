@@ -1,18 +1,62 @@
 namespace kavita
 
-test "health answers like Kavita" {
-    provide { Api } {
-        let res = http.call_exchange(http.TestReq.get("/api/health"))
-        assert res.status == 200
-        assert res.body_text()? == "Ok"
-        assert res.header("Content-Type") == .Some("text/plain; charset=utf-8")
-        assert res.header("X-Frame-Options") == .Some("SAMEORIGIN")
-        assert res.header("Content-Security-Policy") == .Some("frame-ancestors 'none';")
+priv fn listens_on(ip_addresses: str) -> str {
+    match listen_address(ip_addresses, 5000) {
+        .Some(address) => std.sys.SocketAddr.text(address),
+        .None => "refused",
     }
 }
 
-test "an unknown route is not found" {
-    provide { Api } {
-        assert http.call_exchange(http.TestReq.get("/api/nope")).status == 404
+test "an empty or default address list means every address" {
+    assert listens_on("") == "[::]:5000"
+    assert listens_on("0.0.0.0,::") == "[::]:5000"
+}
+
+test "one address means that one" {
+    assert listens_on("127.0.0.1") == "127.0.0.1:5000"
+    assert listens_on("0.0.0.0") == "0.0.0.0:5000"
+    assert listens_on(" 192.168.1.2 ,") == "192.168.1.2:5000"
+    assert listens_on("::1") == "[::1]:5000"
+}
+
+test "what cannot be listened on as asked is refused" {
+    assert listens_on("127.0.0.1,192.168.1.2") == "refused"
+    assert listens_on("localhost") == "refused"
+    assert listens_on(",") == "refused"
+    assert listens_on("300.0.0.1") == "refused"
+}
+
+test "health answers like Kavita, and an unknown route is not found" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("main")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        let settings = load_settings(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.api.KeyAccessLog, Api(settings, kavita.api.route_table()) } {
+            let res = http.call_exchange(http.TestReq.get("/api/health"))
+            assert res.status == 200
+            assert res.body_text()? == "Ok"
+            assert res.header("Content-Type") == .Some("text/plain; charset=utf-8")
+            assert res.header("X-Frame-Options") == .Some("SAMEORIGIN")
+            assert res.header("Content-Security-Policy") == .Some("frame-ancestors 'none';")
+            assert http.call_exchange(http.TestReq.get("/api/nope")).status == 404
+        }
+    }
+}
+
+test "a listen failure names the address and port" {
+    provide { std.sys.Host } {
+        let .Some(address) = listen_address("127.0.0.1", 47613) else { assert false; return }
+        let first = open_listener(address, false)?
+        defer { std.sys.Net.close(move first) ?? () }
+        let said = try {
+            let second = open_listener(address, false)?
+            std.sys.Net.close(move second) ?? ()
+            "listening twice"
+        } catch {
+            ListenFailed { message } => message.clone(),
+        }
+        assert said.starts_with("cannot listen on 127.0.0.1:47613: ")
     }
 }
