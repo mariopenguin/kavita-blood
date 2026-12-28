@@ -34,6 +34,8 @@ pub enum Action {
     KoboSyncUrl,
     CreateAuthKey,
     DeleteAuthKey,
+    RotateAuthKey,
+    RotateAllKeys,
     GetPreferences,
     UpdatePreferences,
 }
@@ -82,6 +84,8 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/account/kobo-sync-url", .SignedIn, .KoboSyncUrl),
         route(.Post, "/api/account/create-auth-key", .NotReadOnly, .CreateAuthKey),
         route(.Delete, "/api/account/auth-key", .NotReadOnly, .DeleteAuthKey),
+        route(.Post, "/api/account/rotate-auth-key", .NotReadOnly, .RotateAuthKey),
+        route(.Post, "/api/account/rotate-all-keys", .SignedIn, .RotateAllKeys),
         route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
         route(.Post, "/api/users/update-preferences", .NotReadOnly, .UpdatePreferences),
     ]
@@ -193,6 +197,8 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .KoboSyncUrl => kobo_url_answer(req, caller_id(caller)?)?,
             .CreateAuthKey => create_key_answer(req, caller_id(caller)?)?,
             .DeleteAuthKey => delete_key_answer(req, caller_id(caller)?)?,
+            .RotateAuthKey => rotate_key_answer(req, caller_id(caller)?)?,
+            .RotateAllKeys => rotate_all_keys_answer(caller_id(caller)?)?,
             .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
             .UpdatePreferences => update_preferences_answer(req, caller_id(caller)?)?,
         }
