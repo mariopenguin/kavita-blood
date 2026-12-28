@@ -88,3 +88,10 @@ which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
 - Tests: two threads on their own connections lose no count in 20 rounds. Original: 77/77 equal.
 - A blank name or password at login is not refused (the original binds it and answers 401), so login has
   no blank check for the review's `is_blank` to replace.
+
+## 4.8 rehash
+- After a sign-in by password, a hash that `needs_rehash` is replaced, only where the stored one is still
+  the one checked, and the security stamp changes with it (observed in the original). No comparator
+  scenario: an old hash cannot be planted through the API. Original observed by editing its database.
+- Concern: the original also accepts Identity v2 hashes (first byte 0), which `verify_password` refuses.
+  Kavita never writes them (its hasher's default is v3), so it was left alone.

@@ -49,3 +49,20 @@ test "a right password that loses the race to a lockout is told no more than a w
         }
     }
 }
+
+test "a hash that changed since it was checked is not replaced" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("sign-ins")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "changed", roles)?
+            let stamp = sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $kim".scalar<str>()?
+            replace_password_hash(kim, "checked", "new")?
+            assert sql"SELECT PasswordHash FROM AspNetUsers WHERE Id = $kim".scalar<str>()? == "changed"
+            assert sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $kim".scalar<str>()? == stamp
+        }
+    }
+}
