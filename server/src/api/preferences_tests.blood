@@ -1,0 +1,31 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv fn preferences_path() -> str { "/api/users/get-preferences" }
+
+test "preferences are those of the caller, and none are an empty 204" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login", "Read Only"]
+            let kim = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP-kim' WHERE Id = $kim".exec()?
+            let _ = sql"UPDATE AppUserPreferences SET Locale = 'es' WHERE AppUserId = $kim".exec()?
+            let bare_roles: Vec<str> = ["Login"]
+            let bare = add_user("bare", bare_roles)?
+
+            assert get(preferences_path(), "").status == 401
+            let own = get(preferences_path(), token_for(kim, "kim", roles)?)
+            assert own.status == 200
+            assert header_of(own, "Content-Type") == "application/json; charset=utf-8"
+            assert own.body_text()?.contains("\"locale\":\"es\"")
+
+            let none = get(preferences_path(), token_for(bare, "bare", bare_roles)?)
+            assert none.status == 204
+            assert none.body_text()? == ""
+        }
+    }
+}

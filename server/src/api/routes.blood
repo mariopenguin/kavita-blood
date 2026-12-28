@@ -32,6 +32,7 @@ pub enum Action {
     AuthKeys,
     OpdsUrl,
     KoboSyncUrl,
+    GetPreferences,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -76,6 +77,7 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/account/auth-keys", .SignedIn, .AuthKeys),
         route(.Get, "/api/account/opds-url", .SignedIn, .OpdsUrl),
         route(.Get, "/api/account/kobo-sync-url", .SignedIn, .KoboSyncUrl),
+        route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
     ]
 }
 
@@ -183,6 +185,7 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .AuthKeys => auth_keys_answer(caller_id(caller)?)?,
             .OpdsUrl => opds_url_answer(req, caller_id(caller)?)?,
             .KoboSyncUrl => kobo_url_answer(req, caller_id(caller)?)?,
+            .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
         }
     } catch {
         Failed { what } => {

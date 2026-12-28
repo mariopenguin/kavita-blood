@@ -1,0 +1,14 @@
+/// A user's own preferences.
+namespace kavita.api
+
+/// `GET /api/users/get-preferences`. A user with no preferences row gets the original's `204`.
+pub fn get_preferences_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error, Failed } {
+    let found = preferences_of(user_id) catch {
+        std.json.Bad { .. } => fail failed("a stored preference is not readable"),
+        e => fail e,
+    }
+    match move found {
+        .Some(preferences) => ok_json(preferences),
+        .None => http.Response.empty(204),
+    }
+}
