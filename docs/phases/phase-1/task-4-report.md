@@ -170,3 +170,40 @@ Commands, from the worktree:
 - `is-email-valid` is .NET's rule: one `@`, neither first nor last, no line break.
 - Comparator: 123/123 equal.
 - Concern: `oidc-authenticated` and the cookie rule of `refresh-account` assume no single sign-on.
+
+## Password checks in workers (4.8d)
+
+### What Blood 0.0.25 offers
+Read: `docs/guide/concurrency.md` and `traps.md`, `pkg/http/server/worker.blood`, `exchange.blood`,
+`worker_tests.blood`, `examples/llm-gateway`.
+- The only thing that can leave the reactor thread is a whole request: a route with
+  `BodyPlan.Worker` goes to a `WorkerHandler`, on the threads of a `WorkerPool`, and what it returns is
+  the answer. The reactor then only runs `on_send`, which can change the head and not the body.
+- There is no way to suspend a handler, run a piece of it elsewhere and resume it: `Exchange.handle`
+  must return the outcome. A `PasswordCheck` layer that waited for a worker would block the reactor
+  just the same. So sign-in and registration move to the workers whole (the second choice).
+- `WorkerHandler` is a `shareable service`: the compiler refuses a layer of it that needs `sql.Db`
+  (tried: `layer_service_mismatch`). Each job opens its own connection.
+- The bound is `OffloadOptions.max_in_flight` (queued, running and not yet written). Over it the
+  library answers `503`, `text/plain`, `Service Unavailable`, and runs `on_send`.
+- A trap on a worker ends the whole process (status 101), as on the reactor: the client's connection
+  closes. `handle` cannot fail, so every failure has to become an answer.
+
+### 4.8d-1 What assumed one thread
+- `key_access.admit` subtracted a stored time from a clock read before the lock: a trap when another
+  thread got there first. It now compares first.
+- Two first sign-ins at once on an old hash: the one that settled after the other's rehash counted as
+  a wrong password. `settle_attempt` now says `Changed` for a match with a hash the row no longer has,
+  writing nothing, and `password_attempt` checks again (at most twice more).
+- Failure count and lockout: read and written in one `BEGIN IMMEDIATE` transaction, and tested with two
+  threads (4.7). Nothing to change. A check already running when the account locks is answered
+  "locked out".
+- Rehash: the update is conditional on the hash that was checked, so a second one writes nothing.
+- First admin: looked for in the writing transaction, tested with two threads (4.5). Nothing to change.
+- Refresh token: one upsert per sign-in, so of two at once the last wins, as before (4.11c's area).
+- The rest of sign-in and registration keeps no state between requests; log lines are one write each.
+- Left: a sign-in can read the user just before another's rehash renews the security stamp, and its
+  access token is then refused at once; the client renews it as it would any refused token.
+
+Tests (seen failing: `integer_overflow` in `admit`, `401 != 200`): one in `key_access_tests.blood`,
+one in `login_review_tests.blood`.

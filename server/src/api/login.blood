@@ -49,6 +49,8 @@ pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { 
             .SignedIn => {},
             .Wrong => return refused_login(req, "wrong", BAD_CREDENTIALS),
             .Locked => return refused_login(req, "locked", said_to(user.id, "locked-out")?),
+            // The hash changed under every check, so nothing is known of the password.
+            .Changed => return refused_login(req, "wrong", BAD_CREDENTIALS),
         }
     }
     let .Some(current) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
@@ -57,20 +59,32 @@ pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { 
     session_answer(current, .Stored, token_key)?
 }
 
+/// How often a password is checked again because the hash changed during the check. Another
+/// sign-in's rehash does that once.
+priv const RECHECKS: u64 = 2
+
 /// A locked account is answered without looking at the password.
 priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.Attempt needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error, std.os.Errno } {
     if kavita.db.is_locked(user, kavita.db.stamp(std.sys.Clock.wall())) {
         kavita.db.renew_security_stamp(user.id)?
         return .Locked
     }
-    // Outside the transaction that records it, so that no other writer waits for the hashing.
-    let stored = user.password_hash ?? ""
-    let matched = password_matches(stored, password)
-    let outcome = kavita.db.settle_attempt(user.id, stored, matched)?
-    if outcome is .SignedIn && kavita.auth.needs_rehash(stored) {
-        rehash(user.id, stored, password)
+    let stored = user.password_hash.clone() ?? ""
+    for _ in 0..=RECHECKS {
+        // Outside the transaction that records it, so that no other writer waits for the hashing.
+        let matched = password_matches(stored, password)
+        let outcome = kavita.db.settle_attempt(user.id, stored, matched)?
+        if outcome is .Changed {
+            let .Some(current) = kavita.db.user_by_id(user.id)? else { return .Wrong }
+            stored = current.password_hash ?? ""
+            continue
+        }
+        if outcome is .SignedIn && kavita.auth.needs_rehash(stored) {
+            rehash(user.id, stored, password)
+        }
+        return outcome
     }
-    outcome
+    .Changed
 }
 
 /// The password was right, so a new hash that cannot be made or stored now is only logged, and

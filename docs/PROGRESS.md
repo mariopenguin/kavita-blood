@@ -86,7 +86,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.11b Revisión de 4.9 a 4.11, junto con la 4.8e
 - [ ] 4.11c Mantener la sesión abierta en varios dispositivos a la vez
 - [ ] 4.11d Comprobar la 4.11c y avanzar `main`
-- [ ] 4.8d Que muchos inicios de sesión a la vez no paren el servidor
+- [x] 4.8d-1 Hacer seguro lo que daba por hecho un solo hilo
+- [ ] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
+- [ ] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`
 
