@@ -1,0 +1,179 @@
+/// The body of the two routes that make a key, read as ASP.NET binds it to
+/// `RotateAuthKeyRequestDto`, with what is wrong about it and about the query answered at once.
+namespace kavita.api
+
+priv const KEY_DTO: str = "Kavita.Models.DTOs.Account.RotateAuthKeyRequestDto"
+priv const NOT_INT: str = "The JSON value could not be converted to System.Int32."
+priv const KEY_LENGTH_MIN: i64 = 8
+priv const KEY_LENGTH_MAX: i64 = 32
+
+priv struct KeyRequest {
+    key_length: i64,
+    name: str,
+    expires_utc: Option<str>,
+}
+
+priv enum KeyBound {
+    Request(KeyRequest),
+    Refused(http.Response),
+}
+
+/// What the object held, before it is judged.
+priv struct KeyFields {
+    key_length: i64,
+    name: Option<str>,
+    expires_utc: Option<str>,
+    has_name: bool,
+}
+
+/// `query_error` is what the query's key id was refused for, which is listed with the body's
+/// faults.
+priv fn read_key_request(req: http.Request, query_error: Option<str>) -> KeyBound needs { std.sys.Random } {
+    let content_type = req.header("Content-Type") ?? ""
+    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
+    let body: [u8] = req.body_bytes()
+    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
+    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
+    let src = body[skipped..body.len()]
+    let errors: Vec<(str, str)> = []
+    if query_error is .Some(message) { errors.push((KEY_PARAM.clone(), message.clone())) }
+    if src.len() == 0 || is_null(src) {
+        errors.push(("", "A non-empty request body is required."))
+        errors.push(("dto", "The dto field is required."))
+        return .Refused(validation(errors))
+    }
+    let fields = match move try key_fields(src) {
+        .Ok(found) => found,
+        .Err(why) => {
+            let message = "${why.fault.message} Path: ${why.path} | LineNumber: ${line_of(src, why.fault.at)} | BytePositionInLine: ${column_of(src, why.fault.at)}."
+            errors.push(("dto", "The dto field is required."))
+            errors.push((why.path.clone(), message))
+            return .Refused(validation(errors))
+        },
+    }
+    if !fields.has_name {
+        errors.push(("dto", "The dto field is required."))
+        errors.push(("$$", "JSON deserialization for type '$KEY_DTO' was missing required properties including: 'name'."))
+        return .Refused(validation(errors))
+    }
+    // The original looks for what is missing as the object ends, before what follows it.
+    if trailing_fault(src) is .Some(why) {
+        errors.push(("dto", "The dto field is required."))
+        errors.push(("$$", "${why.message} Path: $$ | LineNumber: ${line_of(src, why.at)} | BytePositionInLine: ${column_of(src, why.at)}."))
+        return .Refused(validation(errors))
+    }
+    let name = fields.name.clone() ?? ""
+    if is_blank(name) { errors.push(("Name", "The Name field is required.")) }
+    if fields.key_length < KEY_LENGTH_MIN || fields.key_length > KEY_LENGTH_MAX {
+        errors.push(("KeyLength", "The field KeyLength must be between 8 and 32."))
+    }
+    if !errors.is_empty() { return .Refused(validation(errors)) }
+    .Request(KeyRequest { key_length: fields.key_length, name, expires_utc: fields.expires_utc.clone() })
+}
+
+/// The fault of anything that follows the object, which is known to be well formed.
+priv fn trailing_fault(src: [u8]) -> Option<JsonFault> {
+    let end = try value_end(src, skip_space(src, 0), 0)
+    let .Ok(after) = end else { return .None }
+    let rest = skip_space(src, after)
+    if rest >= src.len() { return .None }
+    .Some(fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest))
+}
+
+/// The properties of the body's object, of which the last of a name counts. What follows the
+/// object is not looked at.
+priv fn key_fields(src: [u8]) -> KeyFields fails { Unreadable } {
+    let fields = KeyFields { key_length: 0, name: .None, expires_utc: .None, has_name: false }
+    let open = skip_space(src, 0)
+    if open >= src.len() { fail at_root(fault(NO_TOKENS, open)) }
+    if src[open] != '{' {
+        let end = try { token_end(src, open)? } catch { f => fail at_root(move f) }
+        fail at_root(fault("The JSON value could not be converted to $KEY_DTO.", end))
+    }
+    let path = "$$"
+    try {
+        let at = skip_space(src, open + 1)
+        if byte_at(src, at) != '}' {
+            loop (item: u64 = at) {
+                let name_at = property_start(src, item)?
+                let name_end = string_end(src, name_at)?
+                let colon = colon_end(src, name_end)?
+                let name = match text_of(src, name_at, name_end) {
+                    .Some(read) => read,
+                    .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
+                        fail fault("The JSON value could not be converted to $KEY_DTO.", colon)
+                    } else {
+                        ""
+                    },
+                }
+                path = path_of(name)
+                let start = value_start(src, colon)?
+                let end = if name.eq_ignore_ascii_case("keyLength") {
+                    let (number, end) = int_value(src, start)?
+                    fields.key_length = number
+                    end
+                } else if name.eq_ignore_ascii_case("name") {
+                    let (value, end) = string_value(src, start)?
+                    fields.name = move value
+                    fields.has_name = true
+                    end
+                } else if name.eq_ignore_ascii_case("expiresUtc") {
+                    let (value, end) = string_value(src, start)?
+                    fields.expires_utc = move value
+                    end
+                } else {
+                    value_end(src, start, 1)?
+                }
+                path = "$$"
+                let (more, next) = next_item(src, end, '}')?
+                if !more { break }
+                continue(next)
+            }
+        }
+    } catch {
+        f => fail Unreadable { path: path.clone(), fault: move f },
+    }
+    fields
+}
+
+/// A string or `null`, and where it ends.
+priv fn string_value(src: [u8], start: u64) -> (Option<str>, u64) fails { JsonFault } {
+    if src[start] == 'n' { return (.None, word_end(src, start, "null")?) }
+    if src[start] != '"' { fail fault(NOT_TEXT, token_end(src, start)?) }
+    let end = string_end(src, start)?
+    let .Some(value) = text_of(src, start, end) else { fail fault(NOT_TEXT, end) }
+    (.Some(value), end)
+}
+
+/// An `int`, which the original also reads from a string, and where it ends.
+priv fn int_value(src: [u8], start: u64) -> (i64, u64) fails { JsonFault } {
+    let quoted_number = src[start] == '"'
+    let number = src[start] == '-' || (src[start] >= '0' && src[start] <= '9')
+    if !quoted_number && !number { fail fault(NOT_INT, token_end(src, start)?) }
+    let end = if quoted_number { string_end(src, start)? } else { scalar_end(src, start)? }
+    let text = if quoted_number {
+        text_of(src, start, end) ?? ""
+    } else {
+        std.text.from_utf8_lossy(src[start..end])
+    }
+    let .Some(value) = plain_int32(text, quoted_number) else { fail fault(NOT_INT, end) }
+    (value, end)
+}
+
+/// Digits after a sign, within an `int`. Only a string may start with `+`.
+priv fn plain_int32(text: str, plus: bool) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let negative = text.byte(0) == '-'
+    let from: u64 = if negative || (plus && text.byte(0) == '+') { 1 } else { 0 }
+    if from >= text.len() { return .None }
+    let value: i64 = 0
+    for i in from..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        value = value * 10 + (b - '0').to_i64()
+        if value > 2_147_483_648 { return .None }
+    }
+    if negative { return .Some(0 - value) }
+    if value > 2_147_483_647 { return .None }
+    .Some(value)
+}

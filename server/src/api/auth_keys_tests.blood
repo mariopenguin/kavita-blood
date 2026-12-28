@@ -86,3 +86,170 @@ test "a query number is read as .NET reads an int" {
         assert int32_of(text) is .None
     }
 }
+
+priv fn post_json(path: str, token: str, body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post(path).bearer(token).header("Content-Type", "application/json").body_text(body))
+}
+
+priv fn delete_key(query: str, token: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.delete("/api/account/auth-key$query").bearer(token))
+}
+
+priv fn expiry_of(id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(ExpiresAtUtc, 'never') FROM AppUserAuthKey WHERE Id = $id".scalar<str>()?
+}
+
+priv fn key_count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COUNT(*) FROM AppUserAuthKey".scalar<i64>()?
+}
+
+priv fn with_header_key(key: str) -> u16 needs { http.Exchange } {
+    http.call_exchange(http.TestReq.get("/api/account/auth-keys").header("x-api-key", key)).status
+}
+
+test "a new key signs in, and bad requests for one change nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("keys")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (ann, token) = keyed_user("ann", login_roles())?
+            let (_, bob_token) = keyed_user("bob", login_roles())?
+            let ro_roles: Vec<str> = ["Login", "Read Only"]
+            let (_, ro_token) = keyed_user("ro", ro_roles)?
+            let path = "/api/account/create-auth-key"
+
+            let made = post_json(path, token, "{\"KEYLENGTH\":\"+9\",\"name\":\"first\",\"other\":[1]}")
+            assert made.status == 200
+            let id = key_id(ann, "first")?
+            let key = key_text(id)?
+            assert key.len() == 9
+            let text = body_of(made)?
+            assert text.starts_with("{\"id\":$id,\"key\":\"$key\",\"name\":\"first\",\"createdAtUtc\":\"")
+            assert text.ends_with("Z\",\"expiresAtUtc\":null,\"lastAccessedAtUtc\":null,\"provider\":0}")
+            assert expiry_of(id)? == "never"
+            assert with_header_key(key) == 200
+
+            let before = key_count()?
+            for name in ["first", "FIRST", "OPDS", "kobo sync"] {
+                let taken = post_json(path, token, "{\"keyLength\":8,\"name\":\"$name\",\"expiresUtc\":\"garbage\"}")
+                assert taken.status == 400
+                assert header_of(taken, "Content-Type") == "text/plain; charset=utf-8"
+                assert body_of(taken)? == "The Auth Key name must be unique to your account"
+            }
+            for (body, errors) in [
+                ("", "\"\":[\"A non-empty request body is required.\"],\"dto\":[\"The dto field is required.\"]"),
+                ("{}", "\"$$\":[\"JSON deserialization for type 'Kavita.Models.DTOs.Account.RotateAuthKeyRequestDto' was missing required properties including: 'name'.\"],\"dto\":[\"The dto field is required.\"]"),
+                ("{\"keyLength\":7,\"name\":\"x\"}", "\"KeyLength\":[\"The field KeyLength must be between 8 and 32.\"]"),
+                ("{\"keyLength\":33,\"name\":\"x\"}", "\"KeyLength\":[\"The field KeyLength must be between 8 and 32.\"]"),
+                ("{\"name\":\" \"}", "\"Name\":[\"The Name field is required.\"],\"KeyLength\":[\"The field KeyLength must be between 8 and 32.\"]"),
+                ("{\"keyLength\":8.5,\"name\":\"x\"}", "\"dto\":[\"The dto field is required.\"],\"$$.keyLength\":[\"The JSON value could not be converted to System.Int32. Path: $$.keyLength | LineNumber: 0 | BytePositionInLine: 16.\"]"),
+                ("{\"keyLength\":\" 8\",\"name\":\"x\"}", "\"dto\":[\"The dto field is required.\"],\"$$.keyLength\":[\"The JSON value could not be converted to System.Int32. Path: $$.keyLength | LineNumber: 0 | BytePositionInLine: 17.\"]"),
+                ("{\"keyLength\":8,\"name\":\"t1\"}x", "\"$$\":[\"'x' is invalid after a single JSON value. Expected end of data. Path: $$ | LineNumber: 0 | BytePositionInLine: 27.\"],\"dto\":[\"The dto field is required.\"]"),
+            ] {
+                let refused = post_json(path, token, body)
+                assert refused.status == 400
+                assert body_of(refused)?.contains("\"errors\":{$errors},\"traceId\"")
+            }
+            assert http.call_exchange(http.TestReq.post(path).bearer(token).header("Content-Type", "text/plain").body_text("{}")).status == 415
+            let read_only = post_json(path, ro_token, "{\"keyLength\":8,\"name\":\"x\"}")
+            assert read_only.status == 400
+            assert body_of(read_only)? == "You are not permitted to this operation"
+            assert key_count()? == before
+
+            assert post_json(path, bob_token, "{\"keyLength\":32,\"name\":\"first\"}").status == 200
+        }
+    }
+}
+
+test "expiry dates are stored as .NET reads them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("keys")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (ann, token) = keyed_user("ann", login_roles())?
+            let cases: Vec<(str, str, str)> = [
+                ("2030-01-02", "2030-01-02 00:00:00", "2030-01-02T00:00:00"),
+                (" 2030-1-2 ", "2030-01-02 00:00:00", "2030-01-02T00:00:00"),
+                ("2030-01", "2030-01-01 00:00:00", "2030-01-01T00:00:00"),
+                ("01/02/2030", "2030-01-02 00:00:00", "2030-01-02T00:00:00"),
+                ("1/2/2030 3:04:05 PM", "2030-01-02 15:04:05", "2030-01-02T15:04:05"),
+                ("2030-01-02 03:04", "2030-01-02 03:04:00", "2030-01-02T03:04:00"),
+                ("9999-12-31", "9999-12-31 00:00:00", "9999-12-31T00:00:00"),
+                ("0001-01-01", "0001-01-01 00:00:00", "0001-01-01T00:00:00"),
+                ("2028-02-29", "2028-02-29 00:00:00", "2028-02-29T00:00:00"),
+                ("2030-01-02t03:04:05z", "2030-01-02 03:04:05", "2030-01-02T03:04:05+00:00"),
+                ("2030-01-02T03:04:05.123456789Z", "2030-01-02 03:04:05.1234568", "2030-01-02T03:04:05.1234568+00:00"),
+                ("2030-01-02T03:04:05+14:00", "2030-01-01 13:04:05", "2030-01-01T13:04:05+00:00"),
+                ("2030-01-02T03:04-0530", "2030-01-02 08:34:00", "2030-01-02T08:34:00+00:00"),
+                ("0001-01-01T00:00:00+02:00", "0001-01-01 22:00:00", "0001-01-01T22:00:00+00:00"),
+            ]
+            let n: u64 = 0
+            for (given, stored, sent) in cases {
+                let made = post_json("/api/account/create-auth-key", token, "{\"keyLength\":8,\"name\":\"e$n\",\"expiresUtc\":\"$given\"}")
+                assert made.status == 200
+                assert body_of(made)?.contains("\"expiresAtUtc\":\"$sent\"")
+                assert expiry_of(key_id(ann, "e$n")?)? == stored
+                n += 1
+            }
+            let before = key_count()?
+            for (given, message) in [
+                ("garbage", "String 'garbage' was not recognized"),
+                ("2030-13-01", "String '2030-13-01' was not recognized"),
+                ("2029-02-29", "String '2029-02-29' was not recognized"),
+                ("2030-01-02T03", "was not recognized"),
+                ("2030-1-2T3:4", "was not recognized"),
+                (" ", "String ' ' was not recognized"),
+                ("2030-01-02T24:00:00", "is not supported in calendar"),
+                ("9999-12-31T23:59:59-01:00", "is out of range."),
+            ] {
+                let refused = post_json("/api/account/create-auth-key", token, "{\"keyLength\":8,\"name\":\"bad\",\"expiresUtc\":\"$given\"}")
+                assert refused.status == 500
+                assert header_of(refused, "Content-Type") == "application/json"
+                let text = body_of(refused)?
+                assert text.starts_with("{\"status\":500,\"message\":\"")
+                assert text.contains(message)
+            }
+            assert key_count()? == before
+        }
+    }
+}
+
+test "only one's own keys can be deleted, and never the server's" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("keys")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (ann, token) = keyed_user("ann", login_roles())?
+            let (bob, _) = keyed_user("bob", login_roles())?
+            let ro_roles: Vec<str> = ["Login", "Read Only"]
+            let (ro, ro_token) = keyed_user("ro", ro_roles)?
+            let before = key_count()?
+            for id in [key_id(ann, "opds")?, key_id(ann, "image-only")?, key_id(bob, "Kobo Sync")?, 999i64] {
+                let refused = delete_key("?authKeyId=$id", token)
+                assert refused.status == 400
+                assert header_of(refused, "Content-Type") == "application/problem+json; charset=utf-8"
+                assert body_of(refused)?.contains("\"title\":\"Bad Request\",\"status\":400,\"traceId\"")
+            }
+            assert delete_key("", token).status == 400
+            assert body_of(delete_key("?authKeyId=x", token))?.contains("\"authKeyId\":[\"The value 'x' is not valid.\"]")
+            assert body_of(delete_key("?authKeyId=x", ro_token))? == "You are not permitted to this operation"
+            assert delete_key("?authKeyId=${key_id(ro, "Kobo Sync")?}", ro_token).status == 400
+            assert key_count()? == before
+
+            let kobo = key_id(ann, "Kobo Sync")?
+            let key = key_text(kobo)?
+            let gone = delete_key("?authKeyId=$kobo", token)
+            assert gone.status == 200
+            assert body_of(gone)? == ""
+            assert key_count()? == before - 1
+            assert with_header_key(key) == 401
+            assert delete_key("?authKeyId=$kobo", token).status == 400
+        }
+    }
+}
