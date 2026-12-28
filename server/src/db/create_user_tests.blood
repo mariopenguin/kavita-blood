@@ -1,0 +1,77 @@
+namespace kavita.db
+
+priv fn rows(table: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.ident(table)}".scalar<i64>()?
+}
+
+priv fn texts(query: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql"${sql.unsafe_raw(query)}".scalar<str>()?
+}
+
+priv const USER_TABLES: [str; 7] = ["AspNetUsers", "AspNetUserRoles", "AppUserPreferences", "AppUserDashboardStream", "AppUserSideNavStream", "AppUserReadingProfiles", "AppUserAuthKey"]
+
+test "a new user has the roles, preferences, streams, profile and keys of the original" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("create")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_123_456_700))
+            provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+                let roles: Vec<str> = ["Admin", "Login", "Login", "No Such Role"]
+                let id = create_user("Jo.Smith", "josé@x.com", "the-hash", roles)?
+                let .Some(user) = user_by_name("jo.smith")? else {
+                    assert false
+                    return
+                }
+                assert user.id == id && user.email == .Some("josé@x.com") && user.password_hash == .Some("the-hash")
+                assert user.email_confirmed && user.lockout_enabled && user.lockout_end == .None && user.access_failed_count == 0
+                assert user.age_restriction == -1 && !user.age_restriction_include_unknowns && user.identity_provider == 0
+                assert user.row_version == 10
+                assert user.created_utc == "2023-11-14 22:13:20.1234567"
+                assert (user.security_stamp ?? "").len() == 32 && (user.concurrency_stamp ?? "").len() == 36
+                assert user_by_email("JOSÉ@X.COM")? is .Some(_)
+                assert std.text.join(roles_of(id)?, ",") == "Admin,Login"
+
+                assert rows("AppUserPreferences")? == 1
+                assert texts("SELECT Locale || ' ' || ThemeId || ' ' || AppUserId FROM AppUserPreferences")? == "en 1 $id"
+                assert texts("SELECT group_concat(Name, ',') FROM (SELECT Name FROM AppUserDashboardStream ORDER BY \"Order\")")? == "on-deck,recently-updated,newly-added"
+                assert texts("SELECT group_concat(Name || ':' || StreamType, ',') FROM (SELECT * FROM AppUserSideNavStream ORDER BY \"Order\")")? == "want-to-read:8,collections:1,reading-lists:2,bookmarks:3,all-series:7,browse-authors:9"
+                assert texts("SELECT Name || ' ' || NormalizedName || ' ' || Kind FROM AppUserReadingProfiles")? == "Default Profile defaultprofile 0"
+                assert texts("SELECT group_concat(Name || ':' || length(\"Key\") || ':' || Provider, ',') FROM (SELECT * FROM AppUserAuthKey ORDER BY Id)")? == "opds:32:1,image-only:32:1,Kobo Sync:8:0"
+                assert texts("SELECT CreatedAtUtc FROM AppUserAuthKey LIMIT 1")? == "2023-11-14 22:13:20.1234567"
+                assert texts("SELECT group_concat(key, ',') FROM AspNetUsers, json_each(ScrobbleProviders)")? == "Hardcover,AniList,MangaBaka,Mal"
+                assert texts("SELECT group_concat(json_extract(value, '$$.Provider'), ',') FROM AspNetUsers, json_each(ScrobbleProviders)")? == "5,1,6,2"
+                assert texts("SELECT json_array_length(BookReaderHighlightSlots) || ' ' || CustomKeyBinds FROM AppUserPreferences")? == "5 {}"
+            }
+        }
+    }
+}
+
+test "a user is written whole or not at all, also inside a caller's transaction" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("create")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let undone = try sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } {
+                    let _ = create_user("ann", "ann@x", "h", roles)?
+                    assert user_by_name("ann")? is .Some(_)
+                    fail sql.Error.Usage
+                }
+            })
+            assert undone is .Err(_)
+            for table in USER_TABLES { assert rows(table)? == 0 }
+
+            // The keys are written last, so their failure shows that the rest is taken back.
+            let _ = sql"DROP TABLE AppUserAuthKey".exec()?
+            let second: Option<i64> = try create_user("ann", "ann@x", "h", roles)
+            assert second is .None
+            assert rows("AspNetUsers")? == 0 && rows("AppUserPreferences")? == 0 && rows("AppUserReadingProfiles")? == 0
+        }
+    }
+}
