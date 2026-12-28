@@ -1,0 +1,170 @@
+/// Walks JSON text as System.Text.Json reads it, to know where and why it stops being JSON.
+/// The messages are that library's, since clients see them.
+namespace kavita.api
+
+/// How many containers may be open at once, ASP.NET MVC's limit.
+priv const MAX_DEPTH: u64 = 32
+
+priv const TOO_DEEP_ARRAY: str = "The maximum configured depth of 32 has been exceeded. Cannot read next JSON array."
+priv const TOO_DEEP_OBJECT: str = "The maximum configured depth of 32 has been exceeded. Cannot read next JSON object."
+priv const UNFINISHED: str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed."
+priv const NO_STRING_END: str = "Expected end of string, but instead reached end of data."
+priv const TRAILING_COMMA: str = "The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options."
+
+/// Where reading stopped, and why.
+pub struct JsonFault {
+    pub message: str,
+    pub at: u64,
+}
+
+priv fn byte_at(src: [u8], at: u64) -> u8 {
+    if at < src.len() { src[at] } else { 0u8 }
+}
+
+priv fn skip_space(src: [u8], from: u64) -> u64 {
+    let at = from
+    while at < src.len() && (src[at] == ' ' || src[at] == '\t' || src[at] == '\n' || src[at] == '\r') { at += 1 }
+    at
+}
+
+/// A byte as the messages quote it.
+priv fn quoted(byte: u8) -> str {
+    if byte < 0x20u8 || byte >= 0x7fu8 { return "'0x${std.text.fmt_hex_u64(byte.to_u64(), 2).upper()}'" }
+    let text = ""
+    let c: u32 = byte.to_u32()
+    std.text.push_char(mut text, std.text.Char(c))
+    "'$text'"
+}
+
+priv fn fault(message: str, at: u64) -> JsonFault {
+    JsonFault { message: message.clone(), at }
+}
+
+priv fn bad_start(src: [u8], at: u64) -> JsonFault {
+    fault("${quoted(src[at])} is an invalid start of a value.", at)
+}
+
+priv fn bad_after_value(src: [u8], at: u64) -> JsonFault {
+    fault("${quoted(src[at])} is invalid after a value. Expected either ',', '}', or ']'.", at)
+}
+
+priv fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// The end of the string whose opening quote is at `from`.
+priv fn string_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let at = from + 1
+    while at < src.len() {
+        let b = src[at]
+        if b == '"' { return at + 1 }
+        if b < 0x20u8 { fail fault("${quoted(b)} is invalid within a JSON string. The string should be correctly escaped.", at) }
+        if b == '\\' {
+            at += 1
+            if at >= src.len() { break }
+            let escaped = src[at]
+            let known = escaped == '"' || escaped == '\\' || escaped == '/' || escaped == 'b' || escaped == 'f' || escaped == 'n' || escaped == 'r' || escaped == 't'
+            if escaped == 'u' {
+                for i in 1..=4 {
+                    if !is_hex(byte_at(src, at + i)) { fail fault("${quoted(byte_at(src, at + i))} is not a hex digit following '\\u' within a JSON string. The string should be correctly escaped.", at + i) }
+                }
+                at += 4
+            } else if !known {
+                fail fault("${quoted(escaped)} is an invalid escapable character within a JSON string. The string should be correctly escaped.", at)
+            }
+        }
+        at += 1
+    }
+    fail fault(NO_STRING_END, src.len())
+}
+
+priv fn digits_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let at = from
+    while byte_at(src, at) >= '0' && byte_at(src, at) <= '9' { at += 1 }
+    if at == from { fail fault("${quoted(byte_at(src, at))} is an invalid end of a number. Expected a delimiter.", at) }
+    at
+}
+
+priv fn number_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let at = if byte_at(src, from) == '-' { from + 1 } else { from }
+    // A leading zero stands alone.
+    at = if byte_at(src, at) == '0' { at + 1 } else { digits_end(src, at)? }
+    if byte_at(src, at) == '.' { at = digits_end(src, at + 1)? }
+    if byte_at(src, at) == 'e' || byte_at(src, at) == 'E' {
+        at += 1
+        if byte_at(src, at) == '+' || byte_at(src, at) == '-' { at += 1 }
+        at = digits_end(src, at)?
+    }
+    at
+}
+
+priv fn word_end(src: [u8], from: u64, word: str) -> u64 fails { JsonFault } {
+    for i in 0..word.len() {
+        if byte_at(src, from + i) != word.byte(i) { fail fault("Invalid JSON literal. Expected the literal '$word'.", from + i) }
+    }
+    from + word.len()
+}
+
+/// The end of a value that is neither an object nor an array and starts at `from`.
+priv fn scalar_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let b = src[from]
+    if b == '"' { return string_end(src, from)? }
+    if b == '-' || (b >= '0' && b <= '9') { return number_end(src, from)? }
+    if b == 't' { return word_end(src, from, "true")? }
+    if b == 'f' { return word_end(src, from, "false")? }
+    if b == 'n' { return word_end(src, from, "null")? }
+    fail bad_start(src, from)
+}
+
+/// Where the next property starts, given the place just after `{` or `,`.
+priv fn property_start(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let at = skip_space(src, from)
+    if at >= src.len() { fail fault(UNFINISHED, at) }
+    if src[at] == '/' { fail bad_after_value(src, at) }
+    if src[at] != '"' { fail fault("${quoted(src[at])} is an invalid start of a property name. Expected a '\"'.", at) }
+    at
+}
+
+/// Where a property's value starts, given the end of its name.
+priv fn value_start(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let colon = skip_space(src, from)
+    if colon >= src.len() { fail fault(UNFINISHED, colon) }
+    if src[colon] != ':' { fail fault("${quoted(src[colon])} is invalid after a property name. Expected a ':'.", colon) }
+    let at = skip_space(src, colon + 1)
+    if at >= src.len() { fail fault(UNFINISHED, at) }
+    at
+}
+
+/// After a value inside a container closed by `close`: where the next item starts, or `.None`
+/// and the end of the container.
+priv fn next_item(src: [u8], from: u64, close: u8) -> (bool, u64) fails { JsonFault } {
+    let at = skip_space(src, from)
+    if at >= src.len() { fail fault(UNFINISHED, at) }
+    if src[at] == close { return (false, at + 1) }
+    if src[at] != ',' { fail bad_after_value(src, at) }
+    let next = skip_space(src, at + 1)
+    if byte_at(src, next) == '}' || byte_at(src, next) == ']' { fail fault(TRAILING_COMMA, next) }
+    (true, next)
+}
+
+/// The end of the value starting at `from`, inside `depth` open containers.
+priv fn value_end(src: [u8], from: u64, depth: u64) -> u64 fails { JsonFault } {
+    if from >= src.len() { fail fault(UNFINISHED, from) }
+    let open = src[from]
+    if open != '{' && open != '[' { return scalar_end(src, from)? }
+    if depth >= MAX_DEPTH { fail fault(if open == '[' { TOO_DEEP_ARRAY } else { TOO_DEEP_OBJECT }, from) }
+    let close = if open == '[' { ']' } else { '}' }
+    let at = skip_space(src, from + 1)
+    if at >= src.len() { fail fault(UNFINISHED, at) }
+    if src[at] == close { return at + 1 }
+    loop (item: u64 = at) {
+        let start = if open == '[' {
+            item
+        } else {
+            value_start(src, string_end(src, property_start(src, item)?)?)?
+        }
+        let (more, next) = next_item(src, value_end(src, start, depth + 1)?, close)?
+        if !more { return next }
+        continue(next)
+    }
+}

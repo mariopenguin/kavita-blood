@@ -1,0 +1,147 @@
+/// Reads the text fields of a JSON request body as ASP.NET binds them to a DTO, and answers
+/// for it when it cannot.
+namespace kavita.api
+
+priv const NOT_TEXT: str = "The JSON value could not be converted to System.String."
+priv const NO_TOKENS: str = "The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true."
+
+/// The fields asked for, `.None` where one is missing or `null`; or the answer that refuses
+/// the body.
+pub enum Bound {
+    Fields(Vec<Option<str>>),
+    Refused(http.Response),
+}
+
+/// A fault, and the JSON path it is reported under.
+priv struct Unreadable {
+    path: str,
+    fault: JsonFault,
+}
+
+/// `dto` and `param` are the original's names for what the body becomes; `names` are the
+/// DTO's text properties, which a body may spell in any case.
+pub fn read_fields(req: http.Request, dto: str, param: str, names: [str]) -> Bound needs { std.sys.Random } {
+    if !is_json_type(req.header("Content-Type") ?? "") { return .Refused(unsupported_media_type()) }
+    let body: [u8] = req.body_bytes()
+    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
+    let src = body[skipped..body.len()]
+    if src.len() == 0 || is_null(src) {
+        return .Refused(validation([("", "A non-empty request body is required."), (param.clone(), "The $param field is required.")]))
+    }
+    match move try object_fields(src, dto, names) {
+        .Ok(found) => .Fields(move found),
+        .Err(why) => {
+            let message = "${why.fault.message} Path: ${why.path} | LineNumber: ${line_of(src, why.fault.at)} | BytePositionInLine: ${column_of(src, why.fault.at)}."
+            .Refused(validation([(param.clone(), "The $param field is required."), (why.path.clone(), message)]))
+        },
+    }
+}
+
+/// `application/json`, `text/json` or an `application/*+json`, in UTF-8 if it names a charset.
+priv fn is_json_type(header: str) -> bool {
+    let parts = header.split(";")
+    if parts.is_empty() { return false }
+    let media = parts[0].trim().lower()
+    if !(media == "application/json" || media == "text/json" || (media.starts_with("application/") && media.ends_with("+json"))) { return false }
+    for i in 1..parts.len() {
+        let parameter = parts[i].trim().lower()
+        if parameter.starts_with("charset=") && parameter != "charset=utf-8" && parameter != "charset=\"utf-8\"" { return false }
+    }
+    true
+}
+
+priv fn is_null(src: [u8]) -> bool {
+    let from = skip_space(src, 0)
+    let to = from + 4
+    to <= src.len() && std.text.from_utf8_lossy(src[from..to]) == "null" && skip_space(src, to) == src.len()
+}
+
+priv fn line_of(src: [u8], at: u64) -> u64 {
+    let lines: u64 = 0
+    for i in 0..std.num.min(at, src.len()) {
+        if src[i] == '\n' { lines += 1 }
+    }
+    lines
+}
+
+priv fn column_of(src: [u8], at: u64) -> u64 {
+    let start: u64 = 0
+    for i in 0..std.num.min(at, src.len()) {
+        if src[i] == '\n' { start = i + 1 }
+    }
+    at - start
+}
+
+priv fn at_root(move fault: JsonFault) -> Unreadable {
+    Unreadable { path: "$$", fault }
+}
+
+/// The text of the string token between `from` and `to`, unless its bytes or escapes are not
+/// text.
+priv fn text_of(src: [u8], from: u64, to: u64) -> Option<str> {
+    let token = src[from..to]
+    let .Ok(_) = try std.text.from_utf8_slice(token) else { return .None }
+    let strict = std.json.Pull.with_surrogates(token, .Reject)
+    (try strict.read_str()).ok()
+}
+
+/// Where the first token of a value that is not text ends, which is where the original stops.
+priv fn token_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    if src[from] == '{' || src[from] == '[' { return from + 1 }
+    scalar_end(src, from)?
+}
+
+priv fn object_fields(src: [u8], dto: str, names: [str]) -> Vec<Option<str>> fails { Unreadable } {
+    let found: Vec<Option<str>> = []
+    for _ in 0..names.len() { found.push(.None) }
+    let open = skip_space(src, 0)
+    if open >= src.len() { fail at_root(fault(NO_TOKENS, open)) }
+    if src[open] != '{' {
+        let end = try { token_end(src, open)? } catch { f => fail at_root(move f) }
+        fail at_root(fault("The JSON value could not be converted to $dto.", end))
+    }
+    // The path of a fault is the property being read, and the root between two of them.
+    let path = "$$"
+    try {
+        let at = skip_space(src, open + 1)
+        if byte_at(src, at) != '}' {
+            loop (item: u64 = at) {
+                let name_at = property_start(src, item)?
+                let name_end = string_end(src, name_at)?
+                let name = text_of(src, name_at, name_end) ?? ""
+                path = "$$.$name"
+                let start = value_start(src, name_end)?
+                let wanted: Option<u64> = .None
+                for i in 0..names.len() {
+                    if names[i].eq_ignore_ascii_case(name) { wanted = .Some(i) }
+                }
+                let end = match wanted {
+                    .None => value_end(src, start, 1)?,
+                    .Some(i) => if src[start] == '"' {
+                        let end = string_end(src, start)?
+                        let .Some(value) = text_of(src, start, end) else { fail fault(NOT_TEXT, end) }
+                        found[i] = .Some(value)
+                        end
+                    } else if src[start] == 'n' {
+                        found[i] = .None
+                        word_end(src, start, "null")?
+                    } else {
+                        fail fault(NOT_TEXT, token_end(src, start)?)
+                    },
+                }
+                path = "$$"
+                let (more, next) = next_item(src, end, '}')?
+                if !more {
+                    at = next - 1
+                    break
+                }
+                continue(next)
+            }
+        }
+        let rest = skip_space(src, at + 1)
+        if rest < src.len() { fail fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest) }
+    } catch {
+        f => fail Unreadable { path: path.clone(), fault: move f },
+    }
+    found
+}
