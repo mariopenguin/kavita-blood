@@ -91,7 +91,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 4.13 Revisión, correcciones y `main`
 
 **5. Claves API** (grupo A)
-- [ ] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
+- [x] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
 - [ ] 5.2 Crear y borrar
 - [ ] 5.3 Renovar una y renovar todas
 - [ ] 5.4 Comparador
