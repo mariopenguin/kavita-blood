@@ -1,0 +1,88 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+/// A user as registering makes one, with the three keys every user has, and a token for it.
+priv fn keyed_user(name: str, roles: Vec<str>) -> (i64, str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
+    let id = kavita.db.create_user(name, "$name@b.com", "no hash", roles)?
+    let stamp = sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $id".scalar<str>()?
+    let session = kavita.auth.Session { user_id: id, username: name.clone(), stamp, roles: roles.clone() }
+    (id, kavita.auth.issue(session, KEY, unix_now())?)
+}
+
+priv fn key_id(user: i64, name: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Id FROM AppUserAuthKey WHERE AppUserId = $user AND Name = $name".scalar<i64>()?
+}
+
+priv fn key_text(id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT \"Key\" FROM AppUserAuthKey WHERE Id = $id".scalar<str>()?
+}
+
+priv fn login_roles() -> Vec<str> {
+    ["Pleb", "Login"]
+}
+
+priv fn body_of(res: http.TestRes) -> str fails { std.Malformed } {
+    res.body_text()?.clone()
+}
+
+test "a user reads their own keys and feed addresses, and nobody else's" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("keys")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (ann, ann_token) = keyed_user("ann", login_roles())?
+            let (bob, _) = keyed_user("bob", login_roles())?
+            let opds = key_id(ann, "opds")?
+            let theirs = key_id(bob, "opds")?
+
+            let listed = get("/api/account/auth-keys", ann_token)
+            assert listed.status == 200
+            let text = body_of(listed)?
+            assert text.starts_with("[{\"id\":$opds,\"key\":\"${key_text(opds)?}\",\"name\":\"opds\",\"createdAtUtc\":\"")
+            assert text.contains("\"name\":\"Kobo Sync\"")
+            assert !text.contains(key_text(theirs)?)
+
+            let _ = sql"UPDATE ServerSetting SET Value = '/' WHERE Key = 9".exec()?
+            let url = http.call_exchange(http.TestReq.get("/api/account/opds-url?authKeyId=$opds").bearer(ann_token).header("Host", "books.local:81"))
+            assert url.status == 200
+            assert header_of(url, "Content-Type") == "text/plain; charset=utf-8"
+            assert body_of(url)? == "http://books.local:81/api/opds/${key_text(opds)?}"
+
+            let proxied = http.call_exchange(http.TestReq.get("/api/account/kobo-sync-url?AUTHKEYID=%20$opds%20").bearer(ann_token).header("Host", "inner").header("X-Forwarded-Proto", "https,http, https").header("X-Forwarded-Host", "a.example, b.example:9,"))
+            assert body_of(proxied)? == "https://b.example:9/Kobo/${key_text(opds)?}"
+
+            let bad_host = http.call_exchange(http.TestReq.get("/api/account/opds-url?authKeyId=$opds").bearer(ann_token).header("Host", "inner").header("X-Forwarded-Host", "bad host/x").header("X-Forwarded-Proto", "a b"))
+            assert body_of(bad_host)? == "http://inner/api/opds/${key_text(opds)?}"
+
+            let _ = sql"UPDATE ServerSetting SET Value = 'https://h.example:8/x//' WHERE Key = 20".exec()?
+            let _ = sql"UPDATE ServerSetting SET Value = '/kav/' WHERE Key = 9".exec()?
+            assert body_of(get("/api/account/opds-url?authKeyId=$opds", ann_token))? == "https://h.example:8/x/kav/api/opds/${key_text(opds)?}"
+
+            for path in ["/api/account/opds-url", "/api/account/kobo-sync-url"] {
+                for query in ["?authKeyId=$theirs", "?authKeyId=999", "", "?authKeyId=-1"] {
+                    let missing = get("$path$query", ann_token)
+                    assert missing.status == 404
+                    assert header_of(missing, "Content-Type") == "application/problem+json; charset=utf-8"
+                    assert body_of(missing)?.contains("\"title\":\"Not Found\",\"status\":404")
+                }
+                for (query, message) in [("abc", "The value 'abc' is not valid."), ("1.0", "The value '1.0' is not valid."), ("2147483648", "The value '2147483648' is not valid."), ("", "The value '' is invalid.")] {
+                    let refused = get("$path?authKeyId=$query", ann_token)
+                    assert refused.status == 400
+                    assert body_of(refused)?.contains("\"errors\":{\"authKeyId\":[${std.json.encode(message)}]}")
+                }
+                assert get(path, "").status == 401
+            }
+        }
+    }
+}
+
+test "a query number is read as .NET reads an int" {
+    for (text, value) in [("1", 1i64), ("01", 1i64), ("+1", 1i64), ("-0", 0i64), (" \t1\n", 1i64), ("1\0", 1i64), ("0x1F", 31i64), ("#10", 16i64), ("-2147483648", -2147483648i64), ("2147483647", 2147483647i64)] {
+        assert int32_of(text) is .Some(found) && found == value
+    }
+    for text in ["", " ", "+", "-", "1.0", "1,0", "0x", "a", "1 2", "2147483648", "-2147483649", "99999999999999999999"] {
+        assert int32_of(text) is .None
+    }
+}
