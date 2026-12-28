@@ -6,98 +6,116 @@ priv const DB_FILE: str = "kavita.db"
 /// The migration a v0.9.2 database ends with. Any other one means another schema.
 priv const LAST_MIGRATION: str = "20261206132230_LibraryScanOutcome"
 
-pub enum DbRefused {
-    /// `found` is the last migration of the file, empty when it records none.
-    WrongVersion { found: str },
-    Damaged,
-    Io,
+/// How long a second server waits for the first to finish starting.
+priv const LOCK_WAIT_MS: i64 = 10_000
+
+/// Gets the config folder ready and reads its settings; the error is the text to print.
+pub fn open_config(dir: str) -> Result<kavita.Settings, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    match try prepare_within(dir, LOCK_WAIT_MS) {
+        .Ok(settings) => .Ok(settings),
+        .Err(refused) => .Err(refusal_text(refused, dir)),
+    }
 }
 
 /// Leaves `<dir>/kavita.db` ready to serve from. A file that is already there is never written:
 /// it is judged through a copy, which stays in `<dir>/backups/` if it is accepted.
-pub fn prepare(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused } {
+priv fn prepare(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused } {
+    let _ = prepare_within(dir, LOCK_WAIT_MS)?
+}
+
+priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused } {
     try {
         let backups = std.path.join(dir, "backups")
         std.sys.Fs.make_dir_all(backups)?
         let db = std.path.join(dir, DB_FILE)
+        // Held to the end, so that of two servers starting at once only one touches the folder.
+        let lock = take_lock(db, wait_ms)?
+        defer std.sys.Fs.Lock.release(move lock)
         if std.sys.Fs.exists(db)? {
             back_up(db, backups)?
+            settings_in(dir)?
         } else {
             // SQLite would replay a leftover log into whatever takes the old file's name.
-            if std.sys.Fs.exists("$db-wal")? || std.sys.Fs.exists("$db-journal")? { fail DbRefused.Damaged }
-            create(dir, db)?
+            for suffix in ["-wal", "-journal"] {
+                if std.sys.Fs.exists("$db$suffix")? { fail DbRefused.Leftover { name: "$DB_FILE$suffix" } }
+            }
+            let settings = settings_in(dir)?
+            create(dir, db, settings)?
+            settings
         }
     } catch {
-        std.sys.IoError { .. } => fail DbRefused.Io,
+        std.sys.IoError { kind, .. } => fail refusal_of_io(kind),
         e => fail e,
     }
 }
 
-priv fn back_up(db: str, backups: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
-    let copy = unused_name(backups)?
-    errdefer discard(copy)
-    // The log and journal hold what a killed server had not yet folded into the file.
-    for suffix in ["", "-wal", "-journal"] {
-        if std.sys.Fs.exists("$db$suffix")? {
-            let _ = std.sys.Fs.copy_file("$db$suffix", "$copy$suffix")?
-        }
-    }
-    check(copy)?
-}
-
-priv fn unused_name(backups: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let now = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d_%H%M%S")
-    loop (n: u64 = 1) {
-        let name = if n == 1 { "kavita_$now.db" } else { "kavita_${now}_$n.db" }
-        let path = std.path.join(backups, name)
-        if !std.sys.Fs.exists(path)? { break path }
-        continue(n.saturating_add(1))
+/// Read under the lock too: two servers must not each make a `TokenKey`.
+priv fn settings_in(dir: str) -> kavita.Settings needs { std.sys.Fs, std.sys.Random } fails { DbRefused } {
+    match try kavita.load_settings(dir) {
+        .Ok(settings) => settings,
+        .Err(why) => fail DbRefused.Settings { why },
     }
 }
 
-/// Removes a database and its side files, as far as they exist.
-priv fn discard(db: str) needs { std.sys.Fs } {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
-        // Most are not there, and after another failure it is that one worth reporting.
-        std.sys.Fs.remove("$db$suffix") ?? ()
+priv fn take_lock(db: str, wait_ms: i64) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
+    match move try std.sys.Fs.lock_path_within(db, std.time.millis(wait_ms)) {
+        .Ok(lock) => lock,
+        .Err(e) => if e.kind is .TimedOut { fail DbRefused.InUse } else { fail e },
     }
 }
 
-priv fn check(db: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused } {
-    let (integrity, last) = try { inspect(db)? } catch {
-        sql.Error.Busy | sql.Error.Connection | sql.Error.Timeout => fail DbRefused.Io,
-        _ => fail DbRefused.Damaged,
+/// Accepts `db` as a v0.9.2 database. It is opened for writing, so it is only ever given a file
+/// of our own.
+priv fn check(db: str) needs { std.sys.Fs } fails { DbRefused } {
+    let (integrity, last) = match try inspect(db) {
+        .Ok(verdict) => verdict,
+        .Err(e) => fail refusal_of(e),
     }
     if integrity != "ok" { fail DbRefused.Damaged }
     if last != LAST_MIGRATION { fail DbRefused.WrongVersion { found: last } }
 }
 
 /// The verdict of SQLite's own check, and the last migration, empty when none is recorded.
-priv fn inspect(db: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
-    provide { sql.sqlite.Open(db, .{}) } {
-        let integrity = sql"PRAGMA integrity_check".scalar<str>()?
-        let history = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsHistory'".scalar<i64>()?
-        let last = if history == 0 {
-            ""
-        } else {
-            sql"SELECT max(MigrationId) FROM __EFMigrationsHistory".scalar_opt<str>()? ?? ""
-        }
-        (integrity, last)
+/// It asks `bsqlite` directly: `sql` reports damage, a full disk and a limit as one error.
+priv fn inspect(db: str) -> (str, str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let conn = bsqlite.Database.open_rw(db)?
+    defer bsqlite.Database.close(move conn)
+    let integrity = only_text(conn.query("PRAGMA integrity_check")?)
+    let history = conn.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsHistory'")?
+    let last = if history.is_empty() {
+        ""
+    } else {
+        only_text(conn.query("SELECT max(MigrationId) FROM __EFMigrationsHistory")?)
+    }
+    (integrity, last)
+}
+
+/// The text of a result that is one row of one column, and empty otherwise.
+priv fn only_text(found: bsqlite.RowSet) -> str {
+    if found.len() != 1 { return "" }
+    let .Some(cell) = found.cell(0, 0) else { return "" }
+    match cell {
+        .Text(bytes) => std.text.from_utf8_slice(bytes.view_of()) ?? "",
+        _ => "",
     }
 }
 
 /// Builds the database under another name, so that an interrupted start leaves no `kavita.db`
 /// that would be refused for ever after.
-priv fn create(dir: str, db: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused, std.sys.IoError } {
+priv fn create(dir: str, db: str, settings: kavita.Settings) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused, std.sys.IoError } {
     let fresh = "$db.new"
     discard(fresh)
     errdefer discard(fresh)
-    try { build(dir, fresh)? } catch { _ => fail DbRefused.Io }
-    std.sys.Fs.rename(fresh, db)?
+    let status = try { build(dir, fresh, settings)? } catch {
+        std.sys.IoError { kind, .. } => fail refusal_of_io(kind),
+        _ => fail DbRefused.Io,
+    }
+    // Closing drops the errors of its own checkpoint, so this one is what says the file is whole.
+    if !folded(status) { fail DbRefused.Io }
+    publish(fresh, db)?
 }
 
-priv fn build(dir: str, fresh: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError, std.os.Errno, kavita.SettingsRefused } {
-    let settings = kavita.load_settings(dir)?
+priv fn build(dir: str, fresh: str, settings: kavita.Settings) -> sql.sqlite.CheckpointStatus needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError, std.os.Errno } {
     // Kavita stores its folders as absolute paths.
     let root = std.sys.Fs.resolve(dir)?
     provide { sql.sqlite.Open(fresh, .{}) } {
@@ -105,5 +123,33 @@ priv fn build(dir: str, fresh: str) needs { std.sys.Fs, std.sys.Clock, std.sys.R
         sql.tx_write(|mut tx: sql.Tx| -> () {
             provide { sql.InTx(tx.id()) } { seed(root, settings)? }
         })?
+        sql.sqlite.Sqlite.wal_checkpoint_mode(.Truncate)?
     }
+}
+
+priv fn folded(status: sql.sqlite.CheckpointStatus) -> bool {
+    status.busy == 0 && status.log == status.checkpointed
+}
+
+/// Gives the finished file its name, unless it is not finished or the name is taken.
+priv fn publish(fresh: str, db: str) needs { std.sys.Fs } fails { DbRefused, std.sys.IoError } {
+    all_in_one_file(fresh)?
+    check(fresh)?
+    all_in_one_file(fresh)?
+    let folder = std.path.parent(db) catch { NotFound => "." }
+    sync_to_disk(fresh, folder)?
+    // A hard link never replaces a file, unlike a rename.
+    match try std.sys.Fs.link_os(std.path.OsPath.from_str(fresh), std.path.OsPath.from_str(db)) {
+        .Ok(_) => discard(fresh),
+        .Err(e) => {
+            if std.sys.Fs.exists(db)? { fail DbRefused.InUse }
+            // Some filesystems have no hard links; the lock still keeps other servers out.
+            std.sys.Fs.rename(fresh, db)?
+        }
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+}
+
+priv fn all_in_one_file(db: str) needs { std.sys.Fs } fails { DbRefused, std.sys.IoError } {
+    if std.sys.Fs.exists("$db-wal")? || std.sys.Fs.exists("$db-journal")? { fail DbRefused.Io }
 }

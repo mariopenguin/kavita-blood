@@ -1,0 +1,47 @@
+/// Why a database is not served from, and what to tell the person who has to put it right.
+namespace kavita.db
+
+pub enum DbRefused {
+    /// `found` is the last migration of the file, empty when it records none.
+    WrongVersion { found: str },
+    Damaged,
+    Io,
+    /// Another process is at work on the folder.
+    InUse,
+    /// `name` is a log or journal with no database beside it.
+    Leftover { name: str },
+    Full,
+    /// Beyond what this server's SQLite handles, which says nothing against the file.
+    TooLarge,
+    Settings { why: kavita.SettingsRefused },
+}
+
+pub fn refusal_text(refused: DbRefused, dir: str) -> str {
+    let db = std.path.join(dir, DB_FILE)
+    match refused {
+        .WrongVersion { found } => "$db was left untouched: its last migration is '$found', not Kavita v0.9.2's",
+        .Damaged => "$db was left untouched: it is damaged or not a database",
+        .Io => "cannot read or write in $dir",
+        .InUse => "$db is in use. Stop the other server, or wait for it to finish starting",
+        .Leftover { name } => "${std.path.join(dir, name)} is left over without $db and was not touched. It may hold data: restore the database it belongs to, or move it away",
+        .Full => "no room left on the disk to check or make $db, which was left untouched",
+        .TooLarge => "$db was left untouched: it is beyond what this server can read",
+        .Settings { why } => kavita.settings_refusal_text(why, dir),
+    }
+}
+
+priv fn refusal_of(e: bsqlite.Error) -> DbRefused {
+    match e {
+        .Full => .Full,
+        // bsqlite answers `Unsupported` past some of its own limits, such as a very long log.
+        .ResourceLimit | .Unsupported => .TooLarge,
+        .Io | .BrokenPipe => .Io,
+        .Busy => .InUse,
+        _ => .Damaged,
+    }
+}
+
+priv fn refusal_of_io(kind: std.sys.IoKind) -> DbRefused {
+    if kind is .Other { code } && code == std.os.ENOSPC { return .Full }
+    .Io
+}

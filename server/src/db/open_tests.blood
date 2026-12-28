@@ -149,6 +149,11 @@ priv fn refusal(dir: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Rand
         DbRefused.WrongVersion { found } => return "version $found",
         DbRefused.Damaged => return "damaged",
         DbRefused.Io => return "io",
+        DbRefused.InUse => return "in use",
+        DbRefused.Leftover { name } => return "left over $name",
+        DbRefused.Full => return "full",
+        DbRefused.TooLarge => return "too large",
+        DbRefused.Settings { why } => return "settings",
     }
     "accepted"
 }
@@ -208,8 +213,9 @@ test "a log without its database is refused rather than applied to a new one" {
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
         std.sys.write_text(std.path.join(dir, "kavita.db-wal"), "left over")?
-        assert refusal(dir) == "damaged"
+        assert refusal(dir) == "left over kavita.db-wal"
         assert !names(dir)?.contains("kavita.db")
+        assert refusal_text(DbRefused.Leftover { name: "kavita.db-wal" }, dir).contains("kavita.db-wal")
     }
 }
 
@@ -229,5 +235,176 @@ test "a half-made database from an interrupted start is made again" {
 test "the embedded schema is schema.sql" {
     provide { std.sys.Host } {
         assert std.sys.Fs.read_text("server/src/db/schema.sql")? == SCHEMA_SQL
+    }
+}
+
+priv const NO_WAIT_MS: i64 = 50
+
+/// Stands for another process that writes while the files are copied: it changes the database,
+/// or its log's header, right after the database was copied. It does so while `meddle` exists
+/// beside the database, and removes it first when the file says `once`.
+priv layer Writer: std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(r#from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        let copied = std.sys.Fs.copy_file_with(r#from, to, opts)?
+        let flag = "${r#from}.meddle"
+        if r#from.ends_with("kavita.db") && std.sys.Fs.exists(flag)? {
+            let how = std.sys.Fs.read(flag)?
+            if how.len() > 0 { std.sys.Fs.remove(flag)? }
+            let wal = "${r#from}-wal"
+            let target = if std.sys.Fs.exists(wal)? { wal } else { r#from.clone() }
+            let size = std.sys.Fs.stat(target)?.len
+            let fd = std.sys.Fs.open(target, .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move fd)
+            // Inside the salts of a log header, or past the end of a database.
+            let at = if target.ends_with("-wal") { 16 } else { size }
+            let _ = std.sys.Fs.write_at(fd, at, std.bytes.of_str("changed!").view_of())?
+        }
+        copied
+    }
+    ..
+}
+
+test "a database that changes while it is copied is tried again, then refused" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        let db = std.path.join(dir, "kavita.db")
+        let backups = std.path.join(dir, "backups")
+        std.sys.write_text("$db.meddle", "")?
+        provide { Writer } {
+            assert refusal(dir) == "in use"
+        }
+        assert names(backups)?.is_empty()
+        // A log left by a killed server, whose header changes once.
+        std.sys.Fs.remove("$db.meddle")?
+        std.sys.Fs.remove(db)?
+        prepare(dir)?
+        provide { sql.sqlite.Open(db, .{}) } {
+            let _ = sql"UPDATE ServerSetting SET Value = 'from the log' WHERE Key = 20".exec()?
+            for suffix in ["", "-wal"] { let _ = std.sys.Fs.copy_file("$db$suffix", "$db.kept$suffix")? }
+        }
+        for suffix in ["", "-wal"] { std.sys.Fs.rename("$db.kept$suffix", "$db$suffix")? }
+        std.sys.write_text("$db.meddle", "once")?
+        provide { Writer } {
+            assert refusal(dir) == "accepted"
+        }
+        assert !std.sys.Fs.exists("$db.meddle")?
+        assert names(backups)?.len() == 1
+    }
+}
+
+test "a second start on a folder being prepared is turned away and touches nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let held = std.sys.Fs.lock_path(std.path.join(dir, "kavita.db"))?
+        defer std.sys.Fs.Lock.release(move held)
+        let got = try prepare_within(dir, NO_WAIT_MS)
+        assert got is .Err(DbRefused.InUse)
+        assert !names(dir)?.contains("kavita.db")
+        assert !names(dir)?.contains("kavita.db.new")
+    }
+}
+
+priv fn published(dir: str) -> bool needs { std.sys.Fs } {
+    let db = std.path.join(dir, "kavita.db")
+    let done: Option<()> = try publish("$db.new", db)
+    done.is_some()
+}
+
+test "a new file is published only if it is whole, and never over another" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        let db = std.path.join(dir, "kavita.db")
+        let whole = read(db)?
+        std.sys.Fs.rename(db, "$db.new")?
+        // A log that closing should have folded in and removed.
+        std.sys.write_text("$db.new-wal", "frames")?
+        assert !published(dir)
+        std.sys.Fs.remove("$db.new-wal")?
+        std.sys.write_text("$db.new-journal", "pages")?
+        assert !published(dir)
+        std.sys.Fs.remove("$db.new-journal")?
+        std.sys.write_text(db, "someone else's")?
+        assert !published(dir)
+        assert std.sys.Fs.read_text(db)? == "someone else's"
+        std.sys.Fs.remove(db)?
+        std.sys.Fs.write("$db.new", [])?
+        assert !published(dir)
+        assert !std.sys.Fs.exists(db)?
+        std.sys.Fs.write("$db.new", whole)?
+        assert published(dir)
+        assert std.sys.Fs.exists(db)? && !std.sys.Fs.exists("$db.new")?
+    }
+}
+
+test "a checkpoint that did not finish is not taken for done" {
+    assert folded(sql.sqlite.CheckpointStatus { busy: 0, log: 0, checkpointed: 0 })
+    assert !folded(sql.sqlite.CheckpointStatus { busy: 1, log: 5, checkpointed: 3 })
+    assert !folded(sql.sqlite.CheckpointStatus { busy: 0, log: 5, checkpointed: 3 })
+}
+
+priv layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(r#from: str, to: str, _opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        fail std.sys.io(.Other { code: std.os.ENOSPC }, to)
+    }
+    ..
+}
+
+priv layer NoSync: std.sys.Fs needs { std.sys.Fs } {
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } {
+        fail std.sys.io(.Denied, "sync")
+    }
+    ..
+}
+
+test "a full disk and a limit are not called damage" {
+    assert refusal_of(bsqlite.Error.Full) is .Full
+    assert refusal_of(bsqlite.Error.ResourceLimit) is .TooLarge
+    assert refusal_of(bsqlite.Error.Corrupt) is .Damaged
+    assert refusal_of(bsqlite.Error.Truncated) is .Damaged
+    assert refusal_of(bsqlite.Error.InvalidHeader) is .Damaged
+    assert refusal_of(bsqlite.Error.Busy) is .InUse
+    assert refusal_of(bsqlite.Error.Io) is .Io
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        provide { FullDisk } {
+            assert refusal(dir) == "full"
+        }
+        assert names(std.path.join(dir, "backups"))?.is_empty()
+    }
+}
+
+test "a backup that cannot be synced is not counted as made" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        prepare(dir)?
+        provide { NoSync } {
+            assert refusal(dir) == "io"
+        }
+        assert names(std.path.join(dir, "backups"))?.is_empty()
+    }
+}
+
+test "a refused database leaves the settings file alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.write_text(std.path.join(dir, "kavita.db"), "not a database")?
+        std.sys.write_text(std.path.join(dir, "appsettings.json"), "{}")?
+        assert open_config(dir) is .Err(_)
+        assert std.sys.Fs.read_text(std.path.join(dir, "appsettings.json"))? == "{}"
     }
 }

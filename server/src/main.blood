@@ -32,37 +32,16 @@ pub fn plain(status: u16, move text: str) -> http.Response {
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None, Api } {
         let dir = std.sys.Env.var_non_empty("KAVITA_CONFIG") ?? "config"
-        let port = try { start(dir)? } catch {
-            kavita.db.DbRefused.WrongVersion { found } => {
-                std.sys.Stdio.eprintln("$dir/kavita.db was left untouched: its last migration is '$found', not Kavita v0.9.2's")
-                return 1
-            }
-            kavita.db.DbRefused.Damaged => {
-                std.sys.Stdio.eprintln("$dir/kavita.db was left untouched: it is damaged or not a database")
-                return 1
-            }
-            kavita.db.DbRefused.Io | SettingsRefused.Io => {
-                std.sys.Stdio.eprintln("cannot read or write in $dir")
-                return 1
-            }
-            SettingsRefused.ShortKey => {
-                std.sys.Stdio.eprintln("TokenKey in $dir/appsettings.json is shorter than 64 bytes, too short to sign tokens. Set a longer one, or remove it and one is made")
-                return 1
-            }
-            SettingsRefused.Invalid => {
-                std.sys.Stdio.eprintln("$dir/appsettings.json is not a JSON object")
+        let settings = match kavita.db.open_config(dir) {
+            .Ok(settings) => settings,
+            .Err(message) => {
+                std.sys.Stdio.eprintln(message)
                 return 1
             }
         }
+        let port = settings.port
         std.sys.Stdio.eprintln("Kavita (Blood) listening on http://127.0.0.1:$port")
         http.serve_exchange(port)?
     }
     0
-}
-
-/// Gets the config folder ready and returns the port to serve on.
-priv fn start(dir: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SettingsRefused, kavita.db.DbRefused } {
-    let settings = load_settings(dir)?
-    kavita.db.prepare(dir)?
-    settings.port
 }

@@ -1,0 +1,99 @@
+/// Copies a database, which may be in use, into `<dir>/backups/`.
+namespace kavita.db
+
+priv const COPY_TRIES: u64 = 5
+priv const COPY_PAUSE_MS: i64 = 200
+
+/// The log's header carries its salts, which change whenever the log starts over.
+priv const WAL_HEADER_BYTES: u64 = 32
+
+/// Copies `db` and its log or journal to a new name and accepts the copy, or fails and leaves
+/// no copy behind. The copy is what is judged, so `db` itself is never written.
+priv fn back_up(db: str, backups: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
+    loop (attempt: u64 = 1) {
+        let copy = unused_name(backups)?
+        errdefer discard(copy)
+        if copy_unchanged(db, copy)? {
+            check(copy)?
+            sync_to_disk(copy, backups)?
+            break
+        }
+        discard(copy)
+        if attempt >= COPY_TRIES { fail DbRefused.InUse }
+        std.sys.Clock.sleep(std.time.millis(COPY_PAUSE_MS))
+        continue(attempt + 1)
+    }
+}
+
+/// Copies the files, and says whether they were the same after as before: if not, the copy may
+/// hold pages of two different moments.
+priv fn copy_unchanged(db: str, copy: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let before = moment(db)?
+    // The log and journal hold what a killed server had not yet folded into the file.
+    for suffix in ["", "-wal", "-journal"] {
+        if !std.sys.Fs.exists("$db$suffix")? { continue }
+        match try std.sys.Fs.copy_file("$db$suffix", "$copy$suffix") {
+            .Ok(_) => (),
+            // Gone between the two calls: somebody closed the database.
+            .Err(e) => if e.kind is .NotFound { return false } else { fail e },
+        }
+    }
+    moment(db)? == before
+}
+
+/// What changes when the database does. With a log, its header: writers only append to it until
+/// they start it over, and appended frames are safe to copy. Without one, writers change the
+/// database itself, so its size and time and the journal's are what tell.
+priv fn moment(db: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let header = wal_header("$db-wal")?
+    if header.len() == WAL_HEADER_BYTES {
+        let out = "log"
+        for byte in header { out.push(" $byte") }
+        return out
+    }
+    "no log, database ${file_moment(db)?}, journal ${file_moment("$db-journal")?}"
+}
+
+priv fn wal_header(wal: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(wal)? { return [] }
+    let fd = std.sys.Fs.open(wal, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let into = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, 0, WAL_HEADER_BYTES, mut into)?
+    into.into_vec()
+}
+
+priv fn file_moment(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return "none" }
+    let found = std.sys.Fs.stat(path)?
+    "${found.len} at ${found.modified.ns}"
+}
+
+priv fn unused_name(backups: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d_%H%M%S")
+    loop (n: u64 = 1) {
+        let name = if n == 1 { "kavita_$now.db" } else { "kavita_${now}_$n.db" }
+        let path = std.path.join(backups, name)
+        if !std.sys.Fs.exists(path)? { break path }
+        continue(n.saturating_add(1))
+    }
+}
+
+/// Makes a database, any log still beside it, and their names in `folder` survive a power cut.
+priv fn sync_to_disk(db: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for suffix in ["", "-wal", "-journal"] {
+        if !std.sys.Fs.exists("$db$suffix")? { continue }
+        let fd = std.sys.Fs.open("$db$suffix", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?
+}
+
+/// Removes a database and its side files, as far as they exist.
+priv fn discard(db: str) needs { std.sys.Fs } {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        // Most are not there, and after another failure it is that one worth reporting.
+        std.sys.Fs.remove("$db$suffix") ?? ()
+    }
+}
