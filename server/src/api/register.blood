@@ -1,6 +1,7 @@
 /// The first admin's registration, and the question of whether there is one.
 namespace kavita.api
 
+priv const ROUTE: str = "POST /api/account/register"
 priv const REGISTER_DTO: str = "Kavita.Models.DTOs.RegisterDto"
 priv const PASSWORD_MIN: u64 = 6
 priv const PASSWORD_MAX: u64 = 256
@@ -36,8 +37,9 @@ pub fn admin_exists_answer() -> http.Response needs { sql.Db } fails { sql.Error
 }
 
 /// `POST /api/account/register`. The order of the judgements is the original's: the body, then
-/// whether there is an admin, then the name.
-pub fn register_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+/// whether there is an admin, then the name. From the name on, a failure gets the original's
+/// answer to it.
+pub fn register_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
     let names: Vec<str> = ["username", "password", "email"]
     let fields = match move read_fields(req, REGISTER_DTO, "registerDto", names.view_of()) {
         .Fields(found) => found,
@@ -48,9 +50,24 @@ pub fn register_answer(req: http.Request, token_key: str) -> http.Response needs
     let errors = field_errors(username, fields[1])
     if !errors.is_empty() { return validation(errors) }
     if kavita.db.admin_exists()? { return denied() }
+    try {
+        register_first_admin(username, password, fields[2], token_key)?
+    } catch {
+        Failed { what } => {
+            std.sys.Stdio.eprintln("$ROUTE: $what")
+            register_failed()
+        },
+        e => {
+            std.sys.Stdio.eprintln("$ROUTE: database $e")
+            register_failed()
+        },
+    }
+}
+
+priv fn register_first_admin(username: str, password: str, given_email: Option<str>, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
     if name_refusal(username)? is .Some(response) { return response }
 
-    let given = fields[2].clone() ?? ""
+    let given = given_email.clone() ?? ""
     let email = if given.is_empty() { username.clone() } else { given }
     // Hashed before the transaction, so that no other writer waits for it.
     let hash = kavita.auth.hash_password(password) catch {
@@ -82,10 +99,22 @@ priv fn create_first_admin(name: str, email: str, password_hash: str) -> FirstAd
                 .NameTaken
             } else {
                 let roles: Vec<str> = ["Admin", "Login"]
-                .Made(kavita.db.create_user(name, email, password_hash, roles)?)
+                let id = kavita.db.create_user(name, email, password_hash, roles)?
+                require_admin()?
+                .Made(id)
             }
         }
     })?
+}
+
+/// Fails with `NotFound` when nobody is an admin, which undoes the transaction around it:
+/// `create_user` passes over a role that the database does not have.
+priv fn require_admin() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"SELECT ur.UserId FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE r.NormalizedName = 'ADMIN' LIMIT 1".scalar<i64>()?
+}
+
+priv fn register_failed() -> http.Response {
+    text(400, translate("register-user", "en"))
 }
 
 priv fn denied() -> http.Response {
@@ -104,8 +133,8 @@ priv fn listed(message: str) -> http.Response {
 /// The required fields and the password's length, which the original checks while binding.
 priv fn field_errors(username: str, password: Option<str>) -> Vec<(str, str)> {
     let errors: Vec<(str, str)> = []
-    if username.trim().is_empty() { errors.push(("Username", "The Username field is required.")) }
-    if (password.clone() ?? "").trim().is_empty() { errors.push(("Password", "The Password field is required.")) }
+    if is_blank(username) { errors.push(("Username", "The Username field is required.")) }
+    if is_blank(password.clone() ?? "") { errors.push(("Password", "The Password field is required.")) }
     if password is .Some(given) {
         let length = utf16_len(given)
         if length < PASSWORD_MIN || length > PASSWORD_MAX {

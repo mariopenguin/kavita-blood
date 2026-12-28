@@ -1,0 +1,59 @@
+/// What the original v0.9.2 answers for a preferences row holding a `NULL`, as an existing
+/// database may.
+namespace kavita.api
+
+/// The captured admin's answer once `column` is `NULL`.
+priv fn answer_without(column: str) -> str needs { std.sys.Host } fails { sql.Error, std.json.Bad, std.os.Errno, std.sys.IoError } {
+    let t = std.r#test.TempDir.with_prefix("preferences")?
+    let dir = t.path().clone()
+    defer std.r#test.TempDir.close_quiet(move t)
+    assert kavita.db.open_config(dir) is .Ok(_)
+    provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+        let id = captured_admin()?
+        sql.exec_script("UPDATE AppUserPreferences SET $column = NULL")?
+        answer(id, signed_in(), .Stored)?
+    }
+}
+
+/// The captured answer with what stands between `from` and `to` replaced.
+priv fn captured_with(from: str, to: str, value: str) -> str fails { NotFound } {
+    let start = CAPTURED.find(from)? + from.len()
+    let end = CAPTURED.find(to)?
+    "${CAPTURED[0..start]}$value${CAPTURED[end..CAPTURED.len()]}"
+}
+
+test "no theme chosen is the default theme with id 0" {
+    provide { std.sys.Host } {
+        assert answer_without("ThemeId")? == CAPTURED.replace(r#""theme":{"id":1,"#, r#""theme":{"id":0,"#)
+    }
+}
+
+test "no key binds are none" {
+    provide { std.sys.Host } {
+        assert answer_without("CustomKeyBinds")? == CAPTURED
+    }
+}
+
+test "no highlight slots are an empty list" {
+    provide { std.sys.Host } {
+        assert answer_without("BookReaderHighlightSlots")? == captured_with(r#""bookReaderHighlightSlots":"#, r#","socialPreferences""#, "[]")?
+    }
+}
+
+test "no OPDS preferences are null" {
+    provide { std.sys.Host } {
+        assert answer_without("OpdsPreferences")? == captured_with(r#""opdsPreferences":"#, r#","koboSyncPreferences""#, "null")?
+    }
+}
+
+test "no social preferences are null" {
+    provide { std.sys.Host } {
+        assert answer_without("SocialPreferences")? == captured_with(r#""socialPreferences":"#, r#","opdsPreferences""#, "null")?
+    }
+}
+
+test "no Kobo preferences are null" {
+    provide { std.sys.Host } {
+        assert answer_without("KoboSyncPreferences")? == captured_with(r#""koboSyncPreferences":"#, r#"},"ageRestriction""#, "null")?
+    }
+}
