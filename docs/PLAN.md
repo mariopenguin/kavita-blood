@@ -49,6 +49,8 @@ Cada fase se divide en pasos pequeños. Cada paso sigue el mismo ciclo:
 4. Se compara con el original. Solo se ignoran valores que cambian siempre: fechas, tokens, claves e identificadores de traza.
 5. Se guarda en Git.
 
+El de la fase 1 está en [phases/phase-1.md](phases/phase-1.md).
+
 **Las fases se encadenan sin parar**, salvo bloqueo o decisión que corresponda a Mario. El detalle técnico de cada fase se escribe al empezarla, con lo aprendido en la anterior. Aquí solo está detallada la primera.
 
 ## Estructura del código
