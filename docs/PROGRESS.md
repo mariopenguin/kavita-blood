@@ -36,9 +36,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 1.1 Leer y completar `appsettings.json`
 - [x] 1.2 Crear la base de datos y sus datos iniciales
 - [x] 1.3 Abrir una existente, con copia previa
-- [ ] 1.4 Corregir los fallos de la revisión
-- [ ] 1.5 Conservar solo las 10 copias de arranque más recientes
-- [ ] 1.6 Actualizar puerto y carpetas al arrancar
+- [x] 1.4 Corregir los fallos de la revisión
+- [x] 1.5 Conservar solo las 10 copias de arranque más recientes
+- [x] 1.6 Actualizar puerto y carpetas al arrancar
 - [ ] 1.7 Segunda revisión
 
 **2. Contraseñas y sesiones**

@@ -1,0 +1,54 @@
+/// The settings rows that `appsettings.json` and the config folder decide. Kavita's `Seed.cs`
+/// sets them again at every start.
+namespace kavita.db
+
+/// Keyed by Kavita's `ServerSettingKey`: cache folder, port, backup folder, addresses, cache size.
+/// `root` is the absolute config folder.
+priv fn synced_settings(root: str, settings: kavita.Settings) -> Vec<(i64, str)> {
+    [
+        (1, std.path.join(root, "cache")),
+        (4, "${settings.port}"),
+        (5, std.path.join(root, "backups")),
+        (21, settings.ip_addresses.clone()),
+        (24, "${settings.cache_mb}"),
+    ]
+}
+
+/// Brings those rows of `db` up to date. `copy`, its accepted backup, says whether any is out of
+/// date, so that a database with nothing to change is never opened for writing.
+priv fn resync(db: str, copy: str, root: str, settings: kavita.Settings) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused } {
+    let wanted = synced_settings(root, settings)
+    let current = match try up_to_date(copy, wanted) {
+        .Ok(answer) => answer,
+        .Err(e) => fail refusal_of(e),
+    }
+    if current { return }
+    try {
+        provide { sql.sqlite.Open(db, .{}) } {
+            sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } { update(wanted)? }
+            })?
+        }
+    } catch {
+        sql.Error.Busy => fail DbRefused.InUse,
+        _ => fail DbRefused.Io,
+    }
+}
+
+/// A row that is not there counts as up to date, since nothing here would add it.
+priv fn up_to_date(copy: str, wanted: Vec<(i64, str)>) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let conn = bsqlite.Database.open_rw(copy)?
+    defer bsqlite.Database.close(move conn)
+    for (key, value) in wanted {
+        let found = conn.query_params("SELECT Value IS ?2 FROM ServerSetting WHERE Key = ?1", [bsqlite.OwnedVal.Int(key), bsqlite.OwnedVal.text(value)])?
+        if found.cell(0, 0) is .Some(.Int(same)) && same == 0 { return false }
+    }
+    true
+}
+
+priv fn update(wanted: Vec<(i64, str)>) needs { sql.Db } fails { sql.Error } {
+    for (key, value) in wanted {
+        // `RowVersion` goes up with each change, as Kavita's own writes make it.
+        let _ = sql"UPDATE ServerSetting SET Value = $value, RowVersion = RowVersion + 1 WHERE Key = $key AND Value IS NOT $value".exec()?
+    }
+}

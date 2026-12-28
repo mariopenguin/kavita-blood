@@ -59,7 +59,7 @@ test "each rule against no token, a plain user, a read-only user and admins" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let plain_roles: Vec<str> = ["Pleb", "Login"]
             let ro_roles: Vec<str> = ["Pleb", "Login", "Read Only"]
@@ -93,7 +93,7 @@ test "refusals carry the original's headers and bodies" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let none = get("/signed-in", "")
             assert header_of(none, "WWW-Authenticate") == "Bearer"
@@ -139,7 +139,7 @@ test "an anonymous route ignores a bad token, and no route or method is an empty
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             assert get("/anyone", "garbage").status == 200
             let unknown = get("/nope", "")
@@ -157,7 +157,7 @@ test "a database that cannot answer is a 500, not a sign-out" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let roles: Vec<str> = ["Login"]
             let token = token_for(add_user("plain", roles)?, "plain", roles)?
@@ -172,7 +172,7 @@ test "a rule holds for every spelling of its route" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let plain_roles: Vec<str> = ["Login"]
             let admin_roles: Vec<str> = ["Admin"]
@@ -202,7 +202,7 @@ test "a database failure is logged by declared route, with nothing the caller se
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let roles: Vec<str> = ["Admin"]
             let token = token_for(add_user("admin", roles)?, "admin", roles)?
@@ -224,7 +224,7 @@ test "a locked database neither delays nor fails a request with a key" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         let db = std.path.join(dir, "kavita.db")
         provide { std.sys.Clock.Test, std.sys.Stdio.Capture } {
             std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
@@ -263,7 +263,7 @@ test "an open route answers when the caller cannot be looked up, and says why" {
         let t = std.r#test.TempDir.with_prefix("routes")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), test_table()) } {
             let roles: Vec<str> = ["Login"]
             let token = token_for(add_user("plain", roles)?, "plain", roles)?

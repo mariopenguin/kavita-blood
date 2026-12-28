@@ -27,25 +27,10 @@ pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
         // Before anything is logged: a log reader that has gone away must not end the server.
         std.sys.Process.ignore_sigpipe()
         let dir = std.sys.Env.var_non_empty("KAVITA_CONFIG") ?? "config"
-        let settings = try { start(dir)? } catch {
-            kavita.db.DbRefused.WrongVersion { found } => {
-                std.sys.Stdio.eprintln("$dir/kavita.db was left untouched: its last migration is '$found', not Kavita v0.9.2's")
-                return 1
-            }
-            kavita.db.DbRefused.Damaged => {
-                std.sys.Stdio.eprintln("$dir/kavita.db was left untouched: it is damaged or not a database")
-                return 1
-            }
-            kavita.db.DbRefused.Io | SettingsRefused.Io => {
-                std.sys.Stdio.eprintln("cannot read or write in $dir")
-                return 1
-            }
-            SettingsRefused.ShortKey => {
-                std.sys.Stdio.eprintln("TokenKey in $dir/appsettings.json is shorter than 64 bytes, too short to sign tokens. Set a longer one, or remove it and one is made")
-                return 1
-            }
-            SettingsRefused.Invalid => {
-                std.sys.Stdio.eprintln("$dir/appsettings.json is not a JSON object")
+        let settings = match kavita.db.open_config(dir) {
+            .Ok(settings) => settings,
+            .Err(message) => {
+                std.sys.Stdio.eprintln(message)
                 return 1
             }
         }
@@ -76,13 +61,6 @@ pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
         }
     }
     0
-}
-
-/// Gets the config folder ready and returns its settings.
-priv fn start(dir: str) -> Settings needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SettingsRefused, kavita.db.DbRefused } {
-    let settings = load_settings(dir)?
-    kavita.db.prepare(dir)?
-    settings
 }
 
 priv fn means_every_address(ip_addresses: str) -> bool {

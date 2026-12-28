@@ -12,6 +12,9 @@ here=$PWD
 branch=$(git branch --show-current)
 main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 
+# Downloaded headers are not in git, so a new worktree borrows the main checkout's.
+if [ ! -d native/vendor ] && [ -d "$main/native/vendor" ]; then cp -r "$main/native/vendor" native/vendor; fi
+
 blood check
 blood test
 git add -A

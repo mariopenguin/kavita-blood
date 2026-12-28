@@ -31,7 +31,7 @@ test "health answers like Kavita, and an unknown route is not found" {
         let t = std.r#test.TempDir.with_prefix("main")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         let settings = load_settings(dir)?
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.api.KeyAccessLog, Api(settings, kavita.api.route_table()) } {
             let res = http.call_exchange(http.TestReq.get("/api/health"))

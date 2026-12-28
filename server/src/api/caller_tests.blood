@@ -44,7 +44,7 @@ test "a token names its user, with the roles it was issued with" {
         let t = std.r#test.TempDir.with_prefix("caller")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Pleb", "Login"]
             let id = add_user("bob", roles)?
@@ -66,7 +66,7 @@ test "a token of a user who is gone, changed or may not sign in is refused" {
         let t = std.r#test.TempDir.with_prefix("caller")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login"]
             let gone = add_user("gone", roles)?
@@ -98,7 +98,7 @@ test "an API key names its user by query or header, with the stored roles" {
         let t = std.r#test.TempDir.with_prefix("caller")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login", "Read Only"]
             let id = add_user("kim", roles)?
@@ -135,7 +135,7 @@ test "an expired key is refused and a used one is marked, at most every five min
         let t = std.r#test.TempDir.with_prefix("caller")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { std.sys.Clock.Test } {
             std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
             provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
@@ -167,7 +167,7 @@ test "a second credential spoils the first, and an empty one does not count" {
         let t = std.r#test.TempDir.with_prefix("caller")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)
-        kavita.db.prepare(dir)?
+        assert kavita.db.open_config(dir) is .Ok(_)
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, Probe } {
             let roles: Vec<str> = ["Login"]
             let id = add_user("kim", roles)?

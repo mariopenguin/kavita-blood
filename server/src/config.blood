@@ -23,7 +23,7 @@ pub struct Settings {
     pub cache_mb: i64,
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum SettingsRefused {
     /// The file or folder cannot be read or written, or there is no randomness for a key.
     Io,
@@ -31,32 +31,51 @@ pub enum SettingsRefused {
     Invalid,
     /// The chosen `TokenKey` is shorter than HS512 takes. It is the owner's to change.
     ShortKey,
+    /// `TokenKey` is there but is not text, so it is not one to replace unasked.
+    BadKey,
+    /// `Port` is there but no server can listen on it.
+    BadPort,
+    /// `IpAddresses` is there but is not text: ignoring it would listen more widely than asked.
+    BadAddresses,
+}
+
+/// What to tell the person who has to put it right.
+pub fn settings_refusal_text(why: SettingsRefused, dir: str) -> str {
+    let file = std.path.join(dir, SETTINGS_FILE)
+    match why {
+        .Io => "cannot read or write $file",
+        .Invalid => "$file is not a JSON object",
+        .ShortKey => "TokenKey in $file is shorter than $MIN_KEY_BYTES bytes, too short to sign tokens. Set a longer one, or remove it and one is made",
+        .BadKey => "TokenKey in $file is not text. Set a key of at least $MIN_KEY_BYTES bytes, or remove it and one is made",
+        .BadPort => "Port in $file is not a whole number from 1 to 65535",
+        .BadAddresses => "IpAddresses in $file is not text. Write the addresses as one string separated by commas, or remove it to listen on every address",
+    }
 }
 
 /// Reads `<dir>/appsettings.json`, first creating it or giving it a key if needed.
 pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs, std.sys.Random } fails { SettingsRefused } {
     let path = std.path.join(dir, SETTINGS_FILE)
     let found = read_object(dir, path)?
-    let key = found.get_view("TokenKey")
-    let keep = match key {
-        .Some(value) => usable_key(value),
-        .None => false,
-    }
-    if keep {
-        let settings = settings_of(found)
-        if settings.token_key.len() < MIN_KEY_BYTES { fail SettingsRefused.ShortKey }
-        return settings
+    // Settled before anything is written, so that a refused file stays as it was.
+    let port = port_of(found)?
+    let addresses = addresses_of(found)?
+    if chosen_key(found)? is .Some(key) {
+        if key.len() < MIN_KEY_BYTES { fail SettingsRefused.ShortKey }
+        return settings_of(found, port, addresses)
     }
     let updated = with_key(found, new_token_key()?)
     write_object(path, updated)?
-    settings_of(updated)
+    settings_of(updated, port, addresses)
 }
 
-priv fn usable_key(value: std.json.Value) -> bool {
-    match value.as_str() {
-        .Some(text) => !text.is_empty() && !text.starts_with(SHIPPED_KEY_PREFIX),
-        .None => false,
-    }
+/// The key the owner set, or `.None` where one is to be made: no member, null, empty, or the
+/// one Kavita ships. Anything else that is not text is somebody's mistake, not ours to erase.
+priv fn chosen_key(object: std.json.Value) -> Option<str> fails { SettingsRefused } {
+    let .Some(value) = object.get_view("TokenKey") else { return .None }
+    if value.is_null() { return .None }
+    let .Some(text) = value.as_str() else { fail SettingsRefused.BadKey }
+    if text.is_empty() || text.starts_with(SHIPPED_KEY_PREFIX) { return .None }
+    .Some(text)
 }
 
 /// The file's object, or the one Kavita ships when there is no file yet.
@@ -64,7 +83,11 @@ priv fn read_object(dir: str, path: str) -> std.json.Value needs { std.sys.Fs } 
     try {
         std.sys.Fs.make_dir_all(dir)?
         if !std.sys.Fs.exists(path)? { return shipped() }
-        let value = std.json.decode_value_bytes(std.sys.Fs.read(path)?, MAX_DEPTH)?
+        let bytes = std.sys.Fs.read(path)?
+        // Windows editors like to put a byte order mark first, which JSON does not allow.
+        let bom = bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf
+        let from: u64 = if bom { 3 } else { 0 }
+        let value = std.json.decode_value_bytes(bytes.view_of()[from..], MAX_DEPTH)?
         if !value.is_object() { fail SettingsRefused.Invalid }
         value
     } catch {
@@ -112,19 +135,23 @@ priv fn with_key(object: std.json.Value, key: str) -> std.json.Value {
 priv fn write_object(path: str, object: std.json.Value) needs { std.sys.Fs } fails { SettingsRefused } {
     try {
         let text = std.json.format_pretty(object.encode())?
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        // `write` renames over its path, which would turn a link into a plain file.
+        let target = std.path.resolve(path)?
+        // Atomic, synced, private when new, and keeps the permissions of the file it replaces.
+        std.sys.Fs.write(target, std.bytes.of_str(text))?
     } catch {
         std.sys.IoError { .. } => fail SettingsRefused.Io,
         std.json.Bad { .. } => fail SettingsRefused.Invalid,
     }
 }
 
-/// A member of the wrong type or range counts as absent, as an unreadable one does in Kavita.
-priv fn settings_of(object: std.json.Value) -> Settings {
+/// Apart from `TokenKey`, `Port` and `IpAddresses`, a member of the wrong type counts as absent, as an
+/// unreadable one does in Kavita.
+priv fn settings_of(object: std.json.Value, port: u16, ip_addresses: str) -> Settings {
     Settings {
         token_key: text_of(object, "TokenKey"),
-        port: port_of(object),
-        ip_addresses: text_of(object, "IpAddresses"),
+        port,
+        ip_addresses: ip_addresses.clone(),
         base_url: with_slashes(text_of(object, "BaseUrl")),
         cache_mb: cache_of(object),
     }
@@ -137,11 +164,21 @@ priv fn text_of(object: std.json.Value, name: str) -> str {
     }
 }
 
-priv fn port_of(object: std.json.Value) -> u16 {
+/// Serving on another port than the one asked for would only look like the server is down.
+priv fn port_of(object: std.json.Value) -> u16 fails { SettingsRefused } {
     let .Some(value) = object.get_view("Port") else { return DEFAULT_PORT }
-    let .Some(number) = value.as_u64() else { return DEFAULT_PORT }
-    if number == 0 || number > 65535 { return DEFAULT_PORT }
+    if value.is_null() { return DEFAULT_PORT }
+    let .Some(number) = value.as_u64() else { fail SettingsRefused.BadPort }
+    if number == 0 || number > 65535 { fail SettingsRefused.BadPort }
     number.to_u16()
+}
+
+/// Empty, which means every address, when the member is missing or null.
+priv fn addresses_of(object: std.json.Value) -> str fails { SettingsRefused } {
+    let .Some(value) = object.get_view("IpAddresses") else { return "" }
+    if value.is_null() { return "" }
+    let .Some(text) = value.as_str() else { fail SettingsRefused.BadAddresses }
+    text.clone()
 }
 
 priv fn cache_of(object: std.json.Value) -> i64 {
