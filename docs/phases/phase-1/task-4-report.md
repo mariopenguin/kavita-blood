@@ -78,3 +78,13 @@ which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
 - The refresh token is a fresh one that nothing stores until 4.9.
 - Scenarios against the original: 68/68 equal; the built server logged nothing but its address.
 - Quirk: a service's `default` layer does not satisfy the `needs` of a layer in a `provide`.
+
+## 4.7 lockout
+- `db/sign_ins.blood`: `settle_attempt` reads and writes the row in one write transaction. Five failures
+  set `LockoutEnd` ten minutes ahead, zero the count and renew the security stamp; every attempt on a
+  locked account renews it again and is answered "locked out" without a password check. An attempt that
+  was checking while another locked the account is told the same, right password or not.
+- With `LockoutEnabled` 0 the date is written but never obeyed, as the original. API keys ignore lockout.
+- Tests: two threads on their own connections lose no count in 20 rounds. Original: 77/77 equal.
+- A blank name or password at login is not refused (the original binds it and answers 401), so login has
+  no blank check for the review's `is_blank` to replace.

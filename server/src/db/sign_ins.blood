@@ -8,8 +8,75 @@ pub fn user_by_auth_key(key: str, now: str) -> Option<UserRow> needs { sql.Db } 
     user_by_id(id)?
 }
 
-/// The failures counted against a user end with a sign-in.
-pub fn note_sign_in(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+/// As Identity is set up by Kavita.
+priv const FAILURES_ALLOWED: i64 = 5
+priv const LOCKOUT_NS: i64 = 600_000_000_000
+
+/// How a password attempt on an account ends.
+@derive(Copy)
+pub enum Attempt {
+    SignedIn,
+    Wrong,
+    Locked,
+}
+
+/// Whether the account is refusing passwords at `now`, a `stamp` of this moment.
+pub fn is_locked(user: UserRow, now: str) -> bool {
+    if !user.lockout_enabled { return false }
+    let .Some(end) = user.lockout_end else { return false }
+    // Stored dates have the same width up to the seconds, so they compare as text once the zone,
+    // which is always UTC and not always written, is gone.
+    end.replace("+00:00", "") >= now
+}
+
+/// Records the outcome of checking a password. The row is read in the transaction that writes
+/// it, so no failure is lost to another attempt, and an account that was locked while the
+/// password was being checked says nothing about it.
+pub fn settle_attempt(user_id: i64, matched: bool) -> Attempt needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let at = std.sys.Clock.wall()
+    sql.tx_write(|mut tx: sql.Tx| -> Attempt {
+        provide { sql.InTx(tx.id()) } {
+            let found = user_by_id(user_id)?
+            match found {
+                .None => .Wrong,
+                .Some(user) => if is_locked(user, stamp(at)) {
+                    renew_security_stamp(user_id)?
+                    .Locked
+                } else if matched {
+                    note_sign_in(user_id)?
+                    .SignedIn
+                } else {
+                    count_failure(user, at)?
+                },
+            }
+        }
+    })?
+}
+
+/// Signs the user's tokens out, as the original does at every attempt on a locked account.
+pub fn renew_security_stamp(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let security = kavita.auth.new_stamp()?
+    let concurrency = new_guid()?
+    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id".exec()?
+}
+
+priv fn note_sign_in(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let concurrency = new_guid()?
     let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $user_id".exec()?
+}
+
+priv fn count_failure(user: UserRow, at: std.time.Timestamp) -> Attempt needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let id = user.id
+    let count = user.access_failed_count + 1
+    let concurrency = new_guid()?
+    if count < FAILURES_ALLOWED {
+        let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = $count, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $id".exec()?
+        return .Wrong
+    }
+    let end = "${stamp(std.time.Timestamp { ns: at.ns + LOCKOUT_NS })}+00:00"
+    let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, LockoutEnd = $end, ConcurrencyStamp = $concurrency, RowVersion = RowVersion + 1 WHERE Id = $id".exec()?
+    // An account with lockout off keeps the date but is not told, nor signed out.
+    if !user.lockout_enabled { return .Wrong }
+    renew_security_stamp(id)?
+    .Locked
 }

@@ -110,3 +110,77 @@ test "the hash nobody's password makes costs what a new one does" {
     assert kavita.auth.is_password_hash(kavita.auth.UNMATCHABLE_HASH)
     assert !kavita.auth.needs_rehash(kavita.auth.UNMATCHABLE_HASH)
 }
+
+priv const LOCKED_OUT: str = "401 text/plain; charset=utf-8 You've been locked out from too many authorization attempts. Please wait 10 minutes."
+
+priv fn stamp_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $user".scalar<str>()?
+}
+
+priv fn failures_of(user: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT AccessFailedCount FROM AspNetUsers WHERE Id = $user".scalar<i64>()?
+}
+
+priv fn set_lockout_end(user: i64, end: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET LockoutEnd = $end WHERE Id = $user".exec()?
+}
+
+test "the fifth wrong password locks the account for ten minutes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Recorded, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let _ = sql"CREATE TABLE Checks (Hash TEXT)".exec()?
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let stamp = stamp_of(kim)?
+            let failures_after: i64 = 1
+            for _ in 1..=4 {
+                assert login_as("Kim", "wrong!")? == NOT_CORRECT
+                assert failures_of(kim)? == failures_after
+                failures_after += 1
+            }
+            assert stamp_of(kim)? == stamp
+            let before = kavita.db.stamp(std.sys.Clock.wall())
+            assert login_as("Kim", "wrong!")? == LOCKED_OUT
+            assert failures_of(kim)? == 0
+            let end = sql"SELECT LockoutEnd FROM AspNetUsers WHERE Id = $kim".scalar<str>()?
+            assert end.ends_with("+00:00") && end > before
+            assert sql"SELECT strftime('%s', $end) - strftime('%s', $before)".scalar<i64>()? >= 599
+            assert sql"SELECT strftime('%s', $end) - strftime('%s', $before)".scalar<i64>()? <= 602
+            let locked_stamp = stamp_of(kim)?
+            assert locked_stamp != stamp
+
+            // While locked the password is not looked at, and each answer renews the stamp.
+            let _ = checked()?
+            assert login_as("Kim", "Passw0rd!")? == LOCKED_OUT
+            let renewed = stamp_of(kim)?
+            assert renewed != locked_stamp
+            assert login_as("Kim", "wrong!")? == LOCKED_OUT
+            assert stamp_of(kim)? != renewed
+            assert checked()?.is_empty() && failures_of(kim)? == 0
+
+            let key = sql"SELECT \"Key\" FROM AppUserAuthKey WHERE AppUserId = $kim ORDER BY Id LIMIT 1".scalar<str>()?
+            assert login_body("{\"username\":\"\",\"password\":\"\",\"apiKey\":\"$key\"}").status == 200
+
+            // A date stored without a zone counts the same.
+            set_lockout_end(kim, "2999-01-01 00:00:00")?
+            assert login_as("Kim", "Passw0rd!")? == LOCKED_OUT
+            set_lockout_end(kim, "2020-01-01 00:00:00+00:00")?
+            assert login_as("Kim", "wrong!")? == NOT_CORRECT
+            assert failures_of(kim)? == 1
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert failures_of(kim)? == 0
+
+            // With lockout off for the account the end is written but never obeyed or told.
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnabled = 0, LockoutEnd = NULL WHERE Id = $kim".exec()?
+            let stamp = stamp_of(kim)?
+            for _ in 1..=5 { assert login_as("Kim", "wrong!")? == NOT_CORRECT }
+            assert failures_of(kim)? == 0 && stamp_of(kim)? == stamp
+            assert sql"SELECT LockoutEnd IS NOT NULL FROM AspNetUsers WHERE Id = $kim".scalar<bool>()?
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+        }
+    }
+}

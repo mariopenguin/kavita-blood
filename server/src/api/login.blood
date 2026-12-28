@@ -32,14 +32,29 @@ pub fn login_answer(req: http.Request, token_key: str) -> http.Response needs { 
     }
     if !kavita.db.roles_of(user.id)?.contains("Login") { return refused_login(said_to(user.id, "disabled-account")?) }
     if !by_key {
-        if !password_matches(user.password_hash ?? "", password) { return refused_login(BAD_CREDENTIALS) }
-        try { kavita.db.note_sign_in(user.id)? } catch {
+        let outcome = try { password_attempt(user, password)? } catch {
             std.os.Errno { .. } => fail failed("no random bytes"),
             e => fail e,
+        }
+        match outcome {
+            .SignedIn => {},
+            .Wrong => return refused_login(BAD_CREDENTIALS),
+            .Locked => return refused_login(said_to(user.id, "locked-out")?),
         }
     }
     let .Some(current) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
     session_answer(current, .Stored, token_key)?
+}
+
+/// A locked account is answered without looking at the password.
+priv fn password_attempt(user: kavita.db.UserRow, password: str) -> kavita.db.Attempt needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, std.os.Errno } {
+    if kavita.db.is_locked(user, kavita.db.stamp(std.sys.Clock.wall())) {
+        kavita.db.renew_security_stamp(user.id)?
+        return .Locked
+    }
+    // Outside the transaction that records it, so that no other writer waits for the hashing.
+    let matched = password_matches(user.password_hash ?? "", password)
+    kavita.db.settle_attempt(user.id, matched)?
 }
 
 /// Makes one check of the cost a new hash has, whatever is stored: none that succeeds where
