@@ -9,7 +9,8 @@ priv const TOO_DEEP_ARRAY: str = "The maximum configured depth of 32 has been ex
 priv const TOO_DEEP_OBJECT: str = "The maximum configured depth of 32 has been exceeded. Cannot read next JSON object."
 priv const UNFINISHED: str = "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed."
 priv const NO_STRING_END: str = "Expected end of string, but instead reached end of data."
-priv const TRAILING_COMMA: str = "The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options."
+priv const TRAILING_COMMA_OBJECT: str = "The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options."
+priv const TRAILING_COMMA_ARRAY: str = "The JSON array contains a trailing comma at the end which is not supported in this mode. Change the reader options."
 
 /// Where reading stopped, and why.
 pub struct JsonFault {
@@ -78,29 +79,43 @@ priv fn string_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
     fail fault(NO_STRING_END, src.len())
 }
 
-priv fn digits_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// The end of the digits that have to follow `after`.
+priv fn digits_end(src: [u8], from: u64, after: str) -> u64 fails { JsonFault } {
     let at = from
-    while byte_at(src, at) >= '0' && byte_at(src, at) <= '9' { at += 1 }
-    if at == from { fail fault("${quoted(byte_at(src, at))} is an invalid end of a number. Expected a delimiter.", at) }
+    while is_digit(byte_at(src, at)) { at += 1 }
+    if at == from { fail fault("${quoted(byte_at(src, at))} is invalid within a number, immediately after $after. Expected a digit ('0'-'9').", at) }
     at
 }
 
 priv fn number_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let sign = "a sign character ('+' or '-')"
     let at = if byte_at(src, from) == '-' { from + 1 } else { from }
     // A leading zero stands alone.
-    at = if byte_at(src, at) == '0' { at + 1 } else { digits_end(src, at)? }
-    if byte_at(src, at) == '.' { at = digits_end(src, at + 1)? }
+    if byte_at(src, at) == '0' {
+        at += 1
+        if is_digit(byte_at(src, at)) { fail fault("Invalid leading zero before ${quoted(src[at])}.", at) }
+    } else {
+        at = digits_end(src, at, sign)?
+    }
+    if byte_at(src, at) == '.' { at = digits_end(src, at + 1, "a decimal point ('.')")? }
     if byte_at(src, at) == 'e' || byte_at(src, at) == 'E' {
         at += 1
         if byte_at(src, at) == '+' || byte_at(src, at) == '-' { at += 1 }
-        at = digits_end(src, at)?
+        at = digits_end(src, at, sign)?
     }
     at
 }
 
 priv fn word_end(src: [u8], from: u64, word: str) -> u64 fails { JsonFault } {
     for i in 0..word.len() {
-        if byte_at(src, from + i) != word.byte(i) { fail fault("Invalid JSON literal. Expected the literal '$word'.", from + i) }
+        if byte_at(src, from + i) != word.byte(i) {
+            let seen = std.text.from_utf8_lossy(src[from..std.num.min(from + i + 1, src.len())])
+            fail fault("'$seen' is an invalid JSON literal. Expected the literal '$word'.", from + i)
+        }
     }
     from + word.len()
 }
@@ -125,12 +140,17 @@ priv fn property_start(src: [u8], from: u64) -> u64 fails { JsonFault } {
     at
 }
 
-/// Where a property's value starts, given the end of its name.
-priv fn value_start(src: [u8], from: u64) -> u64 fails { JsonFault } {
+/// The end of the colon that follows a property's name, which ends at `from`.
+priv fn colon_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
     let colon = skip_space(src, from)
     if colon >= src.len() { fail fault(UNFINISHED, colon) }
     if src[colon] != ':' { fail fault("${quoted(src[colon])} is invalid after a property name. Expected a ':'.", colon) }
-    let at = skip_space(src, colon + 1)
+    colon + 1
+}
+
+/// Where a property's value starts, given the end of its colon.
+priv fn value_start(src: [u8], from: u64) -> u64 fails { JsonFault } {
+    let at = skip_space(src, from)
     if at >= src.len() { fail fault(UNFINISHED, at) }
     at
 }
@@ -141,9 +161,10 @@ priv fn next_item(src: [u8], from: u64, close: u8) -> (bool, u64) fails { JsonFa
     let at = skip_space(src, from)
     if at >= src.len() { fail fault(UNFINISHED, at) }
     if src[at] == close { return (false, at + 1) }
+    if src[at] == '}' || src[at] == ']' { fail fault("${quoted(src[at])} is invalid without a matching open.", at) }
     if src[at] != ',' { fail bad_after_value(src, at) }
     let next = skip_space(src, at + 1)
-    if byte_at(src, next) == '}' || byte_at(src, next) == ']' { fail fault(TRAILING_COMMA, next) }
+    if byte_at(src, next) == close { fail fault(if close == ']' { TRAILING_COMMA_ARRAY } else { TRAILING_COMMA_OBJECT }, next) }
     (true, next)
 }
 
@@ -161,7 +182,7 @@ priv fn value_end(src: [u8], from: u64, depth: u64) -> u64 fails { JsonFault } {
         let start = if open == '[' {
             item
         } else {
-            value_start(src, string_end(src, property_start(src, item)?)?)?
+            value_start(src, colon_end(src, string_end(src, property_start(src, item)?)?)?)?
         }
         let (more, next) = next_item(src, value_end(src, start, depth + 1)?, close)?
         if !more { return next }

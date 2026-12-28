@@ -1,0 +1,130 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv fn register_body(body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/api/account/register").header("Content-Type", "application/json").body_text(body))
+}
+
+priv fn named(name: str, password: str) -> str {
+    "{\"username\":${std.json.encode(name)},\"password\":${std.json.encode(password)}}"
+}
+
+/// Status, content type and body in one line, the trace id left out.
+priv fn said(res: http.TestRes) -> str fails { std.Malformed } {
+    let text = res.body_text()?.clone()
+    let cut = text.find(",\"traceId\"") catch { NotFound => text.len() }
+    text = text[0..cut].clone()
+    let content = res.header("Content-Type") ?? ""
+    "${res.status} $content $text"
+}
+
+priv fn problem_400(messages: str) -> str {
+    "400 application/problem+json; charset=utf-8 {\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.1\",\"title\":\"One or more validation errors occurred.\",\"status\":400,\"errors\":$messages"
+}
+
+priv fn list_400(items: str) -> str {
+    "400 application/json; charset=utf-8 [$items]"
+}
+
+priv fn exists() -> str needs { http.Exchange } fails { std.Malformed } {
+    said(http.call_exchange(http.TestReq.get("/api/admin/exists")))?
+}
+
+test "the first registration makes the only admin" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            assert exists()? == "200 application/json; charset=utf-8 false"
+            let res = register_body(r#"{"username":"Admin.X","password":"Passw0rd!","email":""}"#)
+            let text = res.body_text()?
+            assert res.status == 200 && res.header("Content-Type") == .Some("application/json; charset=utf-8")
+            assert text.starts_with(r#"{"id":1,"oidcId":null,"username":"Admin.X","email":"Admin.X","roles":["Admin","Login"],"token":"eyJ"#)
+            // The dates of objects just saved still know their zone.
+            assert text.contains("Z\",\"authKeys\"") && text.contains("Z\",\"expiresAtUtc\":null")
+            assert exists()? == "200 application/json; charset=utf-8 true"
+
+            let .Some(user) = kavita.db.user_by_id(1)? else {
+                assert false
+                return
+            }
+            assert kavita.auth.verify_password(user.password_hash ?? "", "Passw0rd!")
+            assert text.contains("\"token\":\"eyJ")
+            assert said(register_body(named("other", "Passw0rd!")))? == "400 text/plain; charset=utf-8 Not allowed"
+            // The admin is looked for before the name is judged, and after the body is bound.
+            assert said(register_body(named("b c", "Passw0rd!")))? == "400 text/plain; charset=utf-8 Not allowed"
+            assert said(register_body("{}"))?.starts_with("400 application/problem+json")
+            assert sql"SELECT count(*) FROM AspNetUsers".scalar<i64>()? == 1
+        }
+    }
+}
+
+test "what a registration needs is judged as the original judges it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let no_user = r#""Username":["The Username field is required."]"#
+            let no_password = r#""Password":["The Password field is required."]"#
+            let length = r#""The field Password must be a string with a minimum length of 6 and a maximum length of 256.""#
+            assert said(register_body("{}"))? == problem_400("{\"Password\":[\"The Password field is required.\"],$no_user}")
+            assert said(register_body(r#"{"username":"  ","password":"      "}"#))? == problem_400("{\"Password\":[\"The Password field is required.\"],$no_user}")
+            assert said(register_body(named("bob", "")))? == problem_400("{\"Password\":[\"The Password field is required.\",$length]}")
+            assert said(register_body(named("b c", "123")))? == problem_400("{\"Password\":[$length]}")
+            assert said(register_body(named("bob", "x".repeat(257))))? == problem_400("{\"Password\":[$length]}")
+            assert said(register_body(r#"{"password":null,"username":"bob"}"#))? == problem_400("{$no_password}")
+
+            let invalid = list_400(r#"{"status":400,"message":"invalid-username","details":null}"#)
+            // Three such characters are six UTF-16 units, which is what .NET counts.
+            for name in ["b c", "josé", "a!", "bob\n\n"] {
+                assert said(register_body(named(name, "😀😀😀")))? == invalid
+            }
+            assert said(register_body(named("bob\n", "Passw0rd!")))? == list_400(r#"{"code":"InvalidUserName","description":"Username 'bob\n' is invalid, can only contain letters or digits."}"#)
+
+            let roles: Vec<str> = ["Login"]
+            let _ = kavita.db.create_user("Kim", "kim@x", "h", roles)?
+            assert said(register_body(named("kim", "Passw0rd!")))? == list_400(r#"{"status":400,"message":"username-taken","details":null}"#)
+            assert exists()? == "200 application/json; charset=utf-8 false"
+
+            // An e-mail is taken as it comes.
+            assert register_body(r#"{"username":"a-._@+/9","password":"Passw0rd!","email":"  josé@ñ "}"#).status == 200
+            assert sql"SELECT Email FROM AspNetUsers WHERE UserName = 'a-._@+/9'".scalar<str>()? == "  josé@ñ "
+        }
+    }
+}
+
+test "of two first registrations at once exactly one is made an admin" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        let db = std.path.join(dir, "kavita.db")
+        for round in 0..20 {
+            let (first, second) = scope {
+                let a = fork { try_first(db, "ann$round") ?? "failed" }
+                let b = fork { try_first(db, "ben$round") ?? "failed" }
+                (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
+            }
+            assert "$first $second" == "made refused" || "$first $second" == "refused made"
+            provide { sql.sqlite.Open(db, .{}) } {
+                assert sql"SELECT count(*) FROM AspNetUsers".scalar<i64>()? == 1
+                let _ = sql"DELETE FROM AspNetUsers".exec()?
+            }
+        }
+    }
+}
+
+priv fn try_first(db: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    provide { sql.sqlite.Open(db, .{}) } {
+        match create_first_admin(name, "$name@x", "hash")? {
+            .Made(_) => "made",
+            .AdminExists => "refused",
+            .NameTaken => "taken",
+        }
+    }
+}

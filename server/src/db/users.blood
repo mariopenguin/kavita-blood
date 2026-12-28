@@ -59,3 +59,8 @@ pub fn roles_of(user_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
     }
     roles
 }
+
+/// Whether anyone holds the role of admin.
+pub fn admin_exists() -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE r.NormalizedName = 'ADMIN'".scalar<i64>()? > 0
+}

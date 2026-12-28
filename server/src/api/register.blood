@@ -1,0 +1,147 @@
+/// The first admin's registration, and the question of whether there is one.
+namespace kavita.api
+
+priv const REGISTER_DTO: str = "Kavita.Models.DTOs.RegisterDto"
+priv const PASSWORD_MIN: u64 = 6
+priv const PASSWORD_MAX: u64 = 256
+
+/// The characters Identity allows in a user name, besides ASCII letters and digits.
+priv const NAME_PUNCTUATION: str = "-._@+/"
+
+/// An entry of the list Kavita answers a refused name with.
+@derive(std.Json)
+priv struct ApiException {
+    status: i64,
+    message: str,
+    details: Option<str>,
+}
+
+/// An entry of the list ASP.NET Identity answers with.
+@derive(std.Json)
+priv struct IdentityError {
+    code: str,
+    description: str,
+}
+
+@derive(Copy)
+priv enum FirstAdmin {
+    Made(i64),
+    AdminExists,
+    NameTaken,
+}
+
+/// `GET /api/admin/exists`.
+pub fn admin_exists_answer() -> http.Response needs { sql.Db } fails { sql.Error } {
+    ok_json(kavita.db.admin_exists()?)
+}
+
+/// `POST /api/account/register`. The order of the judgements is the original's: the body, then
+/// whether there is an admin, then the name.
+pub fn register_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["username", "password", "email"]
+    let fields = match move read_fields(req, REGISTER_DTO, "registerDto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let username = fields[0].clone() ?? ""
+    let password = fields[1].clone() ?? ""
+    let errors = field_errors(username, fields[1])
+    if !errors.is_empty() { return validation(errors) }
+    if kavita.db.admin_exists()? { return denied() }
+    if name_refusal(username)? is .Some(response) { return response }
+
+    let given = fields[2].clone() ?? ""
+    let email = if given.is_empty() { username.clone() } else { given }
+    // Hashed before the transaction, so that no other writer waits for it.
+    let hash = kavita.auth.hash_password(password) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        _ => fail failed("password hashing"),
+    }
+    let now = std.sys.Clock.wall()
+    let made = create_first_admin(username, email, hash) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        e => fail e,
+    }
+    let id = match made {
+        .Made(id) => id,
+        .AdminExists => return denied(),
+        .NameTaken => return name_taken(),
+    }
+    let .Some(user) = kavita.db.user_by_id(id)? else { fail failed("the new user is gone") }
+    session_answer(user, .JustCreated { offset: kavita.db.local_offset(now) }, token_key)?
+}
+
+/// Looks for an admin and for the name in the transaction that writes, so that of two
+/// registrations at once only one makes an admin.
+priv fn create_first_admin(name: str, email: str, password_hash: str) -> FirstAdmin needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.tx_write(|mut tx: sql.Tx| -> FirstAdmin {
+        provide { sql.InTx(tx.id()) } {
+            if kavita.db.admin_exists()? {
+                .AdminExists
+            } else if kavita.db.user_by_name(name)? is .Some(_) {
+                .NameTaken
+            } else {
+                let roles: Vec<str> = ["Admin", "Login"]
+                .Made(kavita.db.create_user(name, email, password_hash, roles)?)
+            }
+        }
+    })?
+}
+
+priv fn denied() -> http.Response {
+    text(400, translate("denied", "en"))
+}
+
+priv fn name_taken() -> http.Response {
+    listed("username-taken")
+}
+
+priv fn listed(message: str) -> http.Response {
+    let errors: Vec<ApiException> = [ApiException { status: 400, message: message.clone(), details: .None }]
+    json(400, errors)
+}
+
+/// The required fields and the password's length, which the original checks while binding.
+priv fn field_errors(username: str, password: Option<str>) -> Vec<(str, str)> {
+    let errors: Vec<(str, str)> = []
+    if username.trim().is_empty() { errors.push(("Username", "The Username field is required.")) }
+    if (password.clone() ?? "").trim().is_empty() { errors.push(("Password", "The Password field is required.")) }
+    if password is .Some(given) {
+        let length = utf16_len(given)
+        if length < PASSWORD_MIN || length > PASSWORD_MAX {
+            errors.push(("Password", "The field Password must be a string with a minimum length of 6 and a maximum length of 256."))
+        }
+    }
+    errors
+}
+
+/// A string's length as .NET counts it.
+priv fn utf16_len(text: str) -> u64 {
+    let units: u64 = 0
+    for c in text.chars() { units += if c >= 0x10000 { 2 } else { 1 } }
+    units
+}
+
+priv fn name_refusal(username: str) -> Option<http.Response> needs { sql.Db } fails { sql.Error } {
+    // The `$` of the original's pattern lets one line break end the name; Identity then refuses it.
+    let newline = username.ends_with("\n")
+    let end = if newline { username.len() - 1 } else { username.len() }
+    for i in 0..end {
+        let b = username.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !letter && !is_name_punctuation(b) { return .Some(listed("invalid-username")) }
+    }
+    if kavita.db.user_by_name(username)? is .Some(_) { return .Some(name_taken()) }
+    if newline {
+        let errors: Vec<IdentityError> = [IdentityError { code: "InvalidUserName", description: "Username '$username' is invalid, can only contain letters or digits." }]
+        return .Some(json(400, errors))
+    }
+    .None
+}
+
+priv fn is_name_punctuation(b: u8) -> bool {
+    for i in 0..NAME_PUNCTUATION.len() {
+        if NAME_PUNCTUATION.byte(i) == b { return true }
+    }
+    false
+}

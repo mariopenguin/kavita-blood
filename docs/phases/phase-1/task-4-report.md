@@ -56,3 +56,13 @@ which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
   text stops being JSON, 32 containers deep. `answer.blood` gained `unsupported_media_type`.
 - Not copied: a `charset=utf-16` body is a 415 here (the original transcodes it).
 - Quirk: `Cursor.as_str` turns a lone surrogate into U+FFFD; `Pull.with_surrogates(.., .Reject)` refuses it.
+
+## 4.5 admin/exists and register
+- `api/register.blood` (handlers), `api/session_answer.blood` (user with fresh tokens, for login too),
+  `kavita.db.admin_exists`. `routes.blood`: two actions, three rows' worth of `.Anyone`, and `Failed`
+  for a handler's non-database failures (500, logged without anything the caller sent).
+- The admin and the name are looked up in the transaction that creates; the password is hashed before it.
+  Test: 20 rounds of two simultaneous registrations on separate connections, always one admin.
+- `tests/scenarios/account.json` against the original: 54/54 equal (built server). Token, key and
+  trace values are masked by shape.
+- Until 4.9 the refresh token in the answer is a fresh one that nothing stores.
