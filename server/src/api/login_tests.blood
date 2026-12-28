@@ -222,3 +222,28 @@ test "an old hash is replaced once its password has been given, and signs old to
         }
     }
 }
+
+test "the refresh token a sign-in answers is the one stored, and the last one only" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let first = refresh_token_in(login_body(named("Kim", "Passw0rd!")))?
+            let second = refresh_token_in(login_body(named("Kim", "Passw0rd!")))?
+            let stored = sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $kim".scalar<str>()?
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            assert kavita.auth.refresh_token_matches(stored, second, now)
+            assert !kavita.auth.refresh_token_matches(stored, first, now)
+            assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 1
+        }
+    }
+}
+
+priv fn refresh_token_in(res: http.TestRes) -> str fails { std.Malformed, std.json.Bad } {
+    let text = res.body_text()?
+    std.json.Cursor.new(text).field("refreshToken")?.as_str()?
+}

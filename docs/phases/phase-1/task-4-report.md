@@ -123,3 +123,13 @@ Commands, from the worktree:
   scenario: an old hash cannot be planted through the API. Original observed by editing its database.
 - Concern: the original also accepts Identity v2 hashes (first byte 0), which `verify_password` refuses.
   Kavita never writes them (its hasher's default is v3), so it was left alone.
+
+## 4.9 Refresh tokens
+- `db/refresh_tokens.blood`: `store_refresh_token`, `use_refresh_token` (check and replace in one write
+  transaction). `session_answer` stores the token it answers, so login and register do; one row per user in
+  `AspNetUserTokens` (`RefreshTokenProvider`/`RefreshToken`), value `<issued>:<SHA-256>`, 30 days.
+- Tests: once only, wrong/expired/foreign/`NULL` refused, two threads on one token in 20 rounds give one winner.
+- Original: it opened a database this server wrote, signed the same user in and replaced our value with its own.
+- Difference: the original does not compare the presented token with the stored one, so there an old token
+  keeps working (observed: a second use answers 200). Here it is single use. The original's tokens are not
+  accepted here.

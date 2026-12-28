@@ -1,0 +1,77 @@
+namespace kavita.db
+
+priv const ISSUED: i64 = 1_800_000_000
+priv const THIRTY_DAYS: i64 = 2_592_000
+
+priv fn stored_value(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $user AND LoginProvider = 'RefreshTokenProvider' AND Name = 'RefreshToken'".scalar<str>()?
+}
+
+priv fn used(user: i64, token: str, next: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    use_refresh_token(user, token, next, now)?
+}
+
+test "a refresh token is kept as its hash, used once, and lasts thirty days" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            let ann = create_user("Ann", "ann@x", "h", roles)?
+            assert !used(kim, "one", "two", ISSUED)?
+
+            store_refresh_token(kim, "first", ISSUED)?
+            store_refresh_token(kim, "one", ISSUED)?
+            assert stored_value(kim)? == kavita.auth.stored_refresh_token("one", ISSUED)
+            assert !stored_value(kim)?.contains("one")
+
+            assert !used(kim, "first", "x", ISSUED)?
+            assert !used(kim, "", "x", ISSUED)?
+            assert !used(ann, "one", "x", ISSUED)?
+            assert used(kim, "one", "two", ISSUED + 5)?
+            assert stored_value(kim)? == kavita.auth.stored_refresh_token("two", ISSUED + 5)
+            assert !used(kim, "one", "three", ISSUED + 5)?
+
+            assert !used(kim, "two", "three", ISSUED + 5 + THIRTY_DAYS + 1)?
+            assert used(kim, "two", "three", ISSUED + 5 + THIRTY_DAYS)?
+
+            // What the original leaves there is not one of ours.
+            let _ = sql"UPDATE AspNetUserTokens SET Value = 'CfDJ8JvBRfR+h3BC' WHERE UserId = $kim".exec()?
+            assert !used(kim, "CfDJ8JvBRfR+h3BC", "x", ISSUED)?
+            let _ = sql"UPDATE AspNetUserTokens SET Value = NULL WHERE UserId = $kim".exec()?
+            assert !used(kim, "", "x", ISSUED)?
+        }
+    }
+}
+
+priv fn use_once(db: str, user: i64, token: str, next: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(db, .{}) } {
+        if use_refresh_token(user, token, next, ISSUED)? { "won" } else { "lost" }
+    }
+}
+
+test "of two uses of one refresh token at once exactly one succeeds" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        let db = std.path.join(dir, "kavita.db")
+        provide { sql.sqlite.Open(db, .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            for round in 0..20 {
+                store_refresh_token(kim, "token$round", ISSUED)?
+                scope {
+                    let a = fork { use_once(db, kim, "token$round", "a") ?? "failed" }
+                    let b = fork { use_once(db, kim, "token$round", "b") ?? "failed" }
+                    let (first, second) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
+                    assert "$first $second" == "won lost" || "$first $second" == "lost won"
+                }
+            }
+        }
+    }
+}

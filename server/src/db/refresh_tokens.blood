@@ -1,0 +1,32 @@
+/// The refresh token of a user, where ASP.NET Identity keeps it: one row per user, holding only
+/// what `kavita.auth.stored_refresh_token` makes of it.
+namespace kavita.db
+
+priv const PROVIDER: str = "RefreshTokenProvider"
+priv const NAME: str = "RefreshToken"
+
+/// Puts `token`, issued at `now` (Unix seconds), in place of the one the user had.
+pub fn store_refresh_token(user_id: i64, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
+    let value = kavita.auth.stored_refresh_token(token, now)
+    let provider = PROVIDER
+    let name = NAME
+    let _ = sql"INSERT INTO AspNetUserTokens (UserId, LoginProvider, Name, Value) VALUES ($user_id, $provider, $name, $value) ON CONFLICT (UserId, LoginProvider, Name) DO UPDATE SET Value = excluded.Value".exec()?
+}
+
+/// Replaces the user's token with `replacement` if `presented` is that token and is still good
+/// at `now`. It is checked and replaced in one write transaction, so it can be used only once.
+pub fn use_refresh_token(user_id: i64, presented: str, replacement: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let provider = PROVIDER
+            let name = NAME
+            let stored = sql"SELECT COALESCE(Value, '') FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".scalar_opt<str>()? ?? ""
+            if kavita.auth.refresh_token_matches(stored, presented, now) {
+                store_refresh_token(user_id, replacement, now)?
+                true
+            } else {
+                false
+            }
+        }
+    })?
+}

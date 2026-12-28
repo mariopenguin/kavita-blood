@@ -1,4 +1,5 @@
-/// The answer that signs a client in: the user with a fresh pair of tokens.
+/// The answer that signs a client in: the user with a fresh pair of tokens. The refresh token is
+/// stored, in place of any the user had, before it is handed out.
 namespace kavita.api
 
 pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
@@ -14,6 +15,7 @@ pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -
     let refresh_token = kavita.auth.new_refresh_token() catch {
         std.os.Errno { .. } => fail failed("no random bytes"),
     }
+    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
     let dto = user_dto(user, .Some(Tokens { token, refresh_token }), form) catch {
         std.json.Bad => fail failed("damaged preferences"),
         e => fail e,
