@@ -297,3 +297,31 @@ test "copies are the same only if the database and its log are, byte for byte" {
         assert same_database(a, b)?
     }
 }
+
+/// A disk or a permission that will not give up the backups planted here.
+priv layer Unreadable: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.contains("kavita_2000") { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "an older backup that cannot be read does not stop the server" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert started(dir) == "ok"
+        assert started(dir) == "ok"
+        let backups = std.path.join(dir, "backups")
+        // The same size as the next copy, so that the comparison has to open it.
+        let made_before = names(backups)?
+        let older = std.path.join(backups, "kavita_20000101_000000.db")
+        std.sys.Fs.rename(std.path.join(backups, made_before[0]), older)?
+        provide { Unreadable } {
+            assert started(dir) == "ok"
+        }
+        assert names(backups)?.len() == 2
+    }
+}

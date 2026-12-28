@@ -32,7 +32,8 @@ priv fn back_up(db: str, backups: str) -> Backup needs { std.sys.Fs, std.sys.Clo
             let earlier = by_age(backups, copy)?
             if !earlier.is_empty() {
                 let newest = earlier[earlier.len() - 1].clone()
-                if same_database(copy, newest)? {
+                // An older backup that cannot be read is no reason not to start, nor to drop the copy.
+                if same_database(copy, newest) ?? false {
                     discard(copy)
                     break Backup { path: newest, added: false }
                 }
