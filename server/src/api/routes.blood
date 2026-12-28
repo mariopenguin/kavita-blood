@@ -24,6 +24,11 @@ pub enum Action {
     Login,
     RefreshToken,
     RefreshAccount,
+    Account,
+    Roles,
+    OidcAuthenticated,
+    EmailConfirmed,
+    EmailValid,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -60,6 +65,11 @@ pub fn route_table() -> Vec<Route> {
         route(.Post, "/api/account/login", .Anyone, .Login),
         route(.Post, "/api/account/refresh-token", .Anyone, .RefreshToken),
         route(.Get, "/api/account/refresh-account", .SignedIn, .RefreshAccount),
+        route(.Get, "/api/account", .SignedIn, .Account),
+        route(.Get, "/api/account/roles", .SignedIn, .Roles),
+        route(.Get, "/api/account/oidc-authenticated", .Anyone, .OidcAuthenticated),
+        route(.Get, "/api/account/email-confirmed", .SignedIn, .EmailConfirmed),
+        route(.Get, "/api/account/is-email-valid", .SignedIn, .EmailValid),
     ]
 }
 
@@ -159,6 +169,11 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .Login => login_answer(req, token_key)?,
             .RefreshToken => refresh_token_answer(req, token_key)?,
             .RefreshAccount => refresh_account_answer(req, caller_id(caller)?, token_key)?,
+            .Account => account_answer(caller_id(caller)?)?,
+            .Roles => roles_answer(),
+            .OidcAuthenticated => oidc_authenticated_answer(),
+            .EmailConfirmed => email_confirmed_answer(caller_id(caller)?)?,
+            .EmailValid => email_valid_answer(caller_id(caller)?)?,
         }
     } catch {
         Failed { what } => {

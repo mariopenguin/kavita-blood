@@ -1,0 +1,50 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv const JSON_200: str = "200 application/json; charset=utf-8"
+
+priv fn read_as(path: str, token: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.get(path).header("Authorization", "Bearer $token"))
+}
+
+priv fn anonymous(path: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.get(path))
+}
+
+test "the account routes that only read" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("account")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let token = held(login_body(named("Kim", "Passw0rd!")))?.token
+            let stored = stored_of(kim)?
+
+            let res = read_as("/api/account", token)
+            let text = res.body_text()?
+            assert res.status == 200 && res.header("Content-Type") == .Some("application/json; charset=utf-8")
+            assert text.starts_with(r#"{"id":1,"oidcId":null,"username":"Kim","email":"Kim@x","roles":["Login"],"token":null,"refreshToken":null,"#)
+            // Reading the account hands out nothing and replaces nothing.
+            assert stored_of(kim)? == stored
+
+            assert said(read_as("/api/account/roles", token))? == "$JSON_200 [\"Admin\",\"Pleb\",\"Download\",\"Change Password\",\"Bookmark\",\"Change Restriction\",\"Login\",\"Read Only\",\"Promote\"]"
+            assert said(read_as("/api/account/email-confirmed", token))? == "$JSON_200 true"
+            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 0 WHERE Id = $kim".exec()?
+            assert said(read_as("/api/account/email-confirmed", token))? == "$JSON_200 false"
+            assert said(read_as("/api/account/is-email-valid", token))? == "$JSON_200 true"
+
+            for path in ["/api/account", "/api/account/roles", "/api/account/email-confirmed", "/api/account/is-email-valid"] {
+                assert anonymous(path).status == 401
+            }
+            assert said(anonymous("/api/account/oidc-authenticated"))? == "$JSON_200 false"
+        }
+    }
+}
+
+test "an e-mail is valid with one at sign that is neither first nor last, on one line" {
+    for good in ["a@b", "a b@c d", "josé@ñ"] { assert is_email(good) }
+    for bad in ["", "ab", "@b", "a@", "a@b@c", "a@b\n", "a\r@b", "@"] { assert !is_email(bad) }
+}
