@@ -112,3 +112,8 @@ State: no agent running, no unsaved work. Worktree task-4 is free.
 User instruction (28 Dec 2026, evening): from 23:00 the night's quota may be used up; after the weekly reset at 9:00 on 29 Dec nothing is spent until the user says so. Written in docs/PROGRESS.md, section "Cuota".
 Night run, 28 Dec 23:08: four agents from 22e7ab7, each in its own worktree: task-4-11c (4.11c), task-4-8d (4.8d), task-5 (5.1-5.4), task-7 (7.1-7.3). Reference ports 5015, 5014, 5016, 5017.
 Ruling: these run at once instead of one after the other, since they share only the route table. main can still move to the one commit of task-4-11c made before its merge: its history holds only reviewed work and itself — costs waiting for the other reviews if wrong.
+Task 4: 4.11c done (e04ab57, single commit on 22e7ab7), 209/209 tests; scoped re-review running (4.11d). If approved, main moves to e04ab57.
+Task 4: 4.11c approved at e04ab57 (4.11d). Two minors, both given to task 6: MAX_SESSIONS 20 -> 100 (again when Plugin/authenticate is ported), and delete the token row on a stamp change.
+Memory: a full `blood test` takes up to 6 GB of 16, and several at once got killed. step.sh now takes its turn before testing and tests once, on the merged result. Agents run only their own test files between saves.
+main <- e04ab57 (29 Dec 00:11): tasks 1, 2, 3 and 4 up to 4.11c, 209/209 tests on that exact commit. Still open in task 4: 4.8d, 4.12, 4.13.
+Memory, measured: a full `blood test` peaks at 7.2 GB in one process, also with BLOOD_JOBS=2, so only one full run at a time.
