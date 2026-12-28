@@ -146,3 +146,104 @@ priv fn forwarded(req: http.Request, name: str, punctuation: str) -> Option<str>
     }
     .Some(last)
 }
+
+/// `POST /api/account/create-auth-key`. The order of the judgements is the original's: the
+/// body, then whether the name is taken, then the expiry date.
+pub fn create_key_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let request = match move read_key_request(req, .None) {
+        .Request(found) => found,
+        .Refused(response) => return response,
+    }
+    let expiry = read_expiry(request.expires_utc)
+    let key = fresh_key(request.key_length.to_u64())?
+    let now = std.sys.Clock.wall()
+    let created = kavita.db.stamp(now)
+    let name = request.name.clone()
+    let expires: Option<str> = .None
+    let failure: Option<str> = .None
+    let suffix = ""
+    match expiry {
+        .Never => {},
+        .At(ticks, zoned) => {
+            expires = .Some(ticks_text(ticks))
+            if zoned { suffix = kavita.db.local_offset(now) }
+        },
+        .Unreadable(message) => failure = .Some(message.clone()),
+    }
+    let made = insert_key(user_id, name, key, created, expires, failure.is_none())?
+    let id = match made {
+        .Made(id) => id,
+        .NameTaken => return name_in_use(user_id)?,
+        .Held => return server_error(failure.clone() ?? ""),
+    }
+    // Phase 2: the original sends the user `AuthKeyUpdate` with this key.
+    ok_json(AuthKey {
+        id,
+        key,
+        name,
+        created_at_utc: "${kavita.db.iso(created)}Z",
+        expires_at_utc: expires.clone().map({ move at => "${kavita.db.iso(at)}$suffix" }),
+        last_accessed_at_utc: .None,
+        provider: 0,
+    })
+}
+
+@derive(Copy)
+priv enum Inserted {
+    Made(i64),
+    NameTaken,
+    /// The name is free, and there is another reason not to write.
+    Held,
+}
+
+@derive(sql.Row)
+priv struct NameRow { name: str }
+
+/// Looks for the name in the transaction that writes, so that of two keys made at once only
+/// one gets it.
+priv fn insert_key(user_id: i64, name: str, key: str, created: str, expires: Option<str>, write: bool) -> Inserted needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Inserted {
+        provide { sql.InTx(tx.id()) } {
+            let wanted = kavita.db.normalized(name)
+            let taken = false
+            for row in sql"SELECT COALESCE(Name, '') AS name FROM AppUserAuthKey WHERE AppUserId = $user_id".query_as<NameRow>()? {
+                if kavita.db.normalized(row.name) == wanted { taken = true }
+            }
+            if taken {
+                .NameTaken
+            } else if !write {
+                .Held
+            } else {
+                .Made(sql"INSERT INTO AppUserAuthKey (\"Key\", Name, CreatedAtUtc, ExpiresAtUtc, Provider, AppUserId) VALUES ($key, $name, $created, $expires, 0, $user_id) RETURNING Id".scalar<i64>()?)
+            }
+        }
+    })?
+}
+
+priv fn fresh_key(len: u64) -> str needs { std.sys.Random } fails { Failed } {
+    let key = kavita.auth.new_api_key(len) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    key
+}
+
+priv fn name_in_use(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let locale = sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? "en"
+    text(400, translate("auth-key-unique", locale))
+}
+
+/// The answer to a failure the original does not handle, without its stack trace.
+priv fn server_error(message: str) -> http.Response {
+    let body = ApiException { status: 500, message: message.clone(), details: .None }
+    http.Response.json(500, body).with_content_type("application/json")
+}
+
+/// `DELETE /api/account/auth-key`. The keys the server made for itself stay.
+pub fn delete_key_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let (id, refusal) = query_key_id(req)
+    if refusal is .Some(message) { return validation([(KEY_PARAM.clone(), message.clone())]) }
+    let gone = sql"DELETE FROM AppUserAuthKey WHERE Id = $id AND AppUserId = $user_id AND Provider = 0 RETURNING Id".scalar_opt<i64>()?
+    if gone is .None { return bad_request() }
+    // Phase 2: the original sends the user `AuthKeyDeleted` with this id.
+    ok_empty()
+}

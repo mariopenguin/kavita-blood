@@ -1,0 +1,239 @@
+/// The expiry date of a key, counted as .NET counts a `DateTime`: ticks of 100 ns since the
+/// first day of year 1. A `std.time.Timestamp` ends in 2262, and keys may be set beyond.
+namespace kavita.api
+
+priv const TICKS_PER_SECOND: i64 = 10_000_000
+priv const TICKS_PER_DAY: i64 = 864_000_000_000
+/// The last tick of year 9999.
+priv const MAX_TICKS: i64 = 3_155_378_975_999_999_999
+/// 1 January 1970.
+priv const EPOCH_TICKS: i64 = 621_355_968_000_000_000
+/// Days from 1 March of year 0 to 1 January of year 1.
+priv const DAYS_BEFORE_YEAR_ONE: i64 = 306
+
+/// What the text of an expiry date comes to.
+priv enum Expiry {
+    Never,
+    /// Local time. `zoned` when the text named a zone, which the original remembers.
+    At(i64, bool),
+    /// The message the original's parser fails with.
+    Unreadable(str),
+}
+
+priv fn now_ticks(at: std.time.Timestamp) -> i64 {
+    EPOCH_TICKS + at.ns / 100
+}
+
+priv fn leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+priv fn month_length(year: i64, month: i64) -> i64 {
+    if month == 2 { return if leap(year) { 29 } else { 28 } }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30 }
+    31
+}
+
+/// Days from 1 January of year 1, for a valid date of the years 1 to 9999.
+priv fn days_of(year: i64, month: i64, day: i64) -> i64 {
+    // Years that start in March, so that the leap day is the last one.
+    let y = if month <= 2 { year - 1 } else { year }
+    let m = if month <= 2 { month + 9 } else { month - 3 }
+    y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + day - 1 - DAYS_BEFORE_YEAR_ONE
+}
+
+/// Year, month and day of the day `days` after 1 January of year 1.
+priv fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + DAYS_BEFORE_YEAR_ONE
+    let era = z / 146097
+    let day_of_era = z - era * 146097
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let m = (5 * day_of_year + 2) / 153
+    let day = day_of_year - (153 * m + 2) / 5 + 1
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    let year = year_of_era + era * 400 + if month <= 2 { 1 } else { 0 }
+    (year, month, day)
+}
+
+priv fn padded(value: i64, width: u64) -> str {
+    let digits = "$value"
+    let out = ""
+    while out.len() + digits.len() < width { out.push("0") }
+    out.push(digits)
+    out
+}
+
+/// The text EF Core writes for `ticks`, which must lie within years 1 to 9999.
+priv fn ticks_text(ticks: i64) -> str {
+    let (year, month, day) = date_of(ticks / TICKS_PER_DAY)
+    let rest = ticks % TICKS_PER_DAY
+    let seconds = rest / TICKS_PER_SECOND
+    let whole = "${padded(year, 4)}-${padded(month, 2)}-${padded(day, 2)} ${padded(seconds / 3600, 2)}:${padded(seconds / 60 % 60, 2)}:${padded(seconds % 60, 2)}"
+    let fraction = padded(rest % TICKS_PER_SECOND, 7)
+    let end = loop (end: u64 = 7) {
+        if end == 0 || fraction.byte(end - 1) != '0' { break end }
+        continue(end - 1)
+    }
+    if end == 0 { return whole }
+    "$whole.${fraction[0..end]}"
+}
+
+/// A walk over the text of a date. Nothing in it reads past the end.
+priv struct Reader {
+    text: str,
+    at: u64,
+}
+
+priv fn peek(r: Reader) -> u8 {
+    if r.at < r.text.len() { r.text.byte(r.at) } else { 0 }
+}
+
+priv fn take(mut r: Reader, wanted: u8) -> bool {
+    if peek(r) != wanted { return false }
+    r.at += 1
+    true
+}
+
+/// Between `least` and `most` digits.
+priv fn number(mut r: Reader, least: u64, most: u64) -> Option<i64> {
+    let value: i64 = 0
+    let count: u64 = 0
+    while count < most && peek(r) >= '0' && peek(r) <= '9' {
+        value = value * 10 + (peek(r) - '0').to_i64()
+        r.at += 1
+        count += 1
+    }
+    if count < least { return .None }
+    .Some(value)
+}
+
+/// `yyyy-M[-d]`, the same with `/`, or `M/d/yyyy`.
+priv fn date_part(mut r: Reader) -> Option<(i64, i64, i64)> {
+    let start = r.at
+    let .Some(first) = number(mut r, 1, 4) else { return .None }
+    if r.at - start == 4 {
+        let separator = peek(r)
+        if separator != '-' && separator != '/' { return .None }
+        r.at += 1
+        let .Some(month) = number(mut r, 1, 2) else { return .None }
+        if !take(mut r, separator) { return .Some((first, month, 1)) }
+        let .Some(day) = number(mut r, 1, 2) else { return .None }
+        return .Some((first, month, day))
+    }
+    if r.at - start > 2 || !take(mut r, '/') { return .None }
+    let .Some(day) = number(mut r, 1, 2) else { return .None }
+    if !take(mut r, '/') { return .None }
+    let .Some(year) = number(mut r, 4, 4) else { return .None }
+    .Some((year, first, day))
+}
+
+/// Hour, minute, second and ticks of a second. After a `T` the fields have two digits.
+priv fn time_part(mut r: Reader, least: u64) -> Option<(i64, i64, i64, i64)> {
+    let .Some(hour) = number(mut r, least, 2) else { return .None }
+    if !take(mut r, ':') { return .None }
+    let .Some(minute) = number(mut r, least, 2) else { return .None }
+    if !take(mut r, ':') { return .Some((hour, minute, 0, 0)) }
+    let .Some(second) = number(mut r, least, 2) else { return .None }
+    if !take(mut r, '.') { return .Some((hour, minute, second, 0)) }
+    let ticks: i64 = 0
+    let scale: i64 = TICKS_PER_SECOND
+    let count: u64 = 0
+    while peek(r) >= '0' && peek(r) <= '9' {
+        let digit = (peek(r) - '0').to_i64()
+        if scale > 1 {
+            scale = scale / 10
+            ticks += digit * scale
+        } else if scale == 1 {
+            // The first digit too many rounds.
+            if digit >= 5 { ticks += 1 }
+            scale = 0
+        }
+        r.at += 1
+        count += 1
+    }
+    if count == 0 { return .None }
+    .Some((hour, minute, second, ticks))
+}
+
+/// Seconds east of UTC of `Z`, `GMT`, `+hh:mm` or `+hhmm`.
+priv fn zone_part(mut r: Reader) -> Option<i64> {
+    if take(mut r, 'Z') || take(mut r, 'z') { return .Some(0) }
+    if take(mut r, 'G') {
+        if take(mut r, 'M') && take(mut r, 'T') { return .Some(0) }
+        return .None
+    }
+    let sign: i64 = if take(mut r, '+') { 1 } else if take(mut r, '-') { -1 } else { return .None }
+    let .Some(hours) = number(mut r, 2, 2) else { return .None }
+    let _ = take(mut r, ':')
+    let .Some(minutes) = number(mut r, 2, 2) else { return .None }
+    if hours > 14 || minutes > 59 { return .None }
+    .Some(sign * (hours * 3600 + minutes * 60))
+}
+
+/// Seconds east of UTC of this machine's zone at `ticks`.
+priv fn zone_at(ticks: i64) -> i64 needs { std.sys.Clock } {
+    // Held where a `Timestamp` reaches; zones outside it follow the rules of its ends.
+    let held = std.num.clamp(ticks - EPOCH_TICKS, -8_000_000_000 * TICKS_PER_SECOND, 8_000_000_000 * TICKS_PER_SECOND)
+    std.sys.Clock.zone_offset(std.time.Timestamp { ns: held * 100 }) ?? 0
+}
+
+/// Reads the forms the web client and other programs send: ISO 8601 and `M/d/yyyy`. .NET's
+/// `DateTime.Parse` also reads many more, such as written month names, which are refused here.
+priv fn read_expiry(given: Option<str>) -> Expiry needs { std.sys.Clock } {
+    let text = given.clone() ?? ""
+    if text.is_empty() { return .Never }
+    let unknown = "String '$text' was not recognized as a valid DateTime."
+    let r = Reader { text: trimmed(text), at: 0 }
+    let .Some((year, month, day)) = date_part(mut r) else { return .Unreadable(unknown) }
+    let time: (i64, i64, i64, i64) = (0, 0, 0, 0)
+    let offset: Option<i64> = .None
+    if r.at < r.text.len() {
+        let after_t = take(mut r, 'T') || take(mut r, 't')
+        if !after_t {
+            if !take(mut r, ' ') { return .Unreadable(unknown) }
+            while take(mut r, ' ') {}
+        }
+        let .Some(read) = time_part(mut r, if after_t { 2 } else { 1 }) else { return .Unreadable(unknown) }
+        time = read
+        while take(mut r, ' ') {}
+        let afternoon = take(mut r, 'P')
+        if afternoon || take(mut r, 'A') {
+            if !take(mut r, 'M') || time.0 < 1 || time.0 > 12 { return .Unreadable(unknown) }
+            time.0 = time.0 % 12 + if afternoon { 12 } else { 0 }
+        }
+        if r.at < r.text.len() {
+            let .Some(seconds) = zone_part(mut r) else { return .Unreadable(unknown) }
+            offset = .Some(seconds)
+        }
+        if r.at < r.text.len() { return .Unreadable(unknown) }
+    }
+    if year < 1 || month < 1 || month > 12 || day < 1 || day > month_length(year, month) { return .Unreadable(unknown) }
+    let (hour, minute, second, fraction) = time
+    if hour > 23 || minute > 59 || second > 59 {
+        return .Unreadable("The DateTime represented by the string '$text' is not supported in calendar 'System.Globalization.GregorianCalendar'.")
+    }
+    let wall = days_of(year, month, day) * TICKS_PER_DAY + (hour * 3600 + minute * 60 + second) * TICKS_PER_SECOND + fraction
+    let .Some(east) = offset else {
+        if wall > MAX_TICKS { return .Unreadable(unknown) }
+        return .At(wall, false)
+    }
+    let universal = wall - east * TICKS_PER_SECOND
+    // .NET carries a time before year 1 round to its first day.
+    if universal < 0 { universal += TICKS_PER_DAY }
+    if universal > MAX_TICKS { return .Unreadable("The DateTime represented by the string '$text' is out of range.") }
+    .At(std.num.clamp(universal + zone_at(universal) * TICKS_PER_SECOND, 0, MAX_TICKS), true)
+}
+
+/// The ticks of a date as stored, `yyyy-MM-dd HH:mm:ss[.fffffff]`.
+priv fn stored_ticks(stored: str) -> Option<i64> {
+    let r = Reader { text: stored.clone(), at: 0 }
+    let .Some((year, month, day)) = date_part(mut r) else { return .None }
+    if year < 1 || month < 1 || month > 12 || day < 1 || day > month_length(year, month) { return .None }
+    if !take(mut r, ' ') && !take(mut r, 'T') { return .None }
+    let .Some((hour, minute, second, fraction)) = time_part(mut r, 2) else { return .None }
+    if r.at < r.text.len() || hour > 23 || minute > 59 || second > 59 { return .None }
+    let ticks = days_of(year, month, day) * TICKS_PER_DAY + (hour * 3600 + minute * 60 + second) * TICKS_PER_SECOND + fraction
+    if ticks > MAX_TICKS { return .None }
+    .Some(ticks)
+}
