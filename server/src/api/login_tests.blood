@@ -121,6 +121,10 @@ priv fn failures_of(user: i64) -> i64 needs { sql.Db } fails { sql.Error } {
     sql"SELECT AccessFailedCount FROM AspNetUsers WHERE Id = $user".scalar<i64>()?
 }
 
+priv fn ten_minutes_after(at: std.time.Timestamp) -> str {
+    kavita.db.stamp(std.time.Timestamp { ns: at.ns + 600_000_000_000 })
+}
+
 priv fn set_lockout_end(user: i64, end: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE AspNetUsers SET LockoutEnd = $end WHERE Id = $user".exec()?
 }
@@ -143,13 +147,15 @@ test "the fifth wrong password locks the account for ten minutes" {
                 failures_after += 1
             }
             assert stamp_of(kim)? == stamp
-            let before = kavita.db.stamp(std.sys.Clock.wall())
+            let before = std.sys.Clock.wall()
             assert login_as("Kim", "wrong!")? == LOCKED_OUT
+            let after = std.sys.Clock.wall()
             assert failures_of(kim)? == 0
             let end = sql"SELECT LockoutEnd FROM AspNetUsers WHERE Id = $kim".scalar<str>()?
-            assert end.ends_with("+00:00") && end > before
-            assert sql"SELECT strftime('%s', $end) - strftime('%s', $before)".scalar<i64>()? >= 599
-            assert sql"SELECT strftime('%s', $end) - strftime('%s', $before)".scalar<i64>()? <= 602
+            assert end.ends_with("+00:00")
+            // Ten minutes from a moment within the request, however long the password check took.
+            let written = end.replace("+00:00", "")
+            assert written >= ten_minutes_after(before) && written <= ten_minutes_after(after)
             let locked_stamp = stamp_of(kim)?
             assert locked_stamp != stamp
 
