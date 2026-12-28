@@ -22,7 +22,7 @@ pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange n
     }
 }
 
-pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+pub fn main() -> u8 {
     provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
         // Before anything is logged: a log reader that has gone away must not end the server.
         std.sys.Process.ignore_sigpipe()
@@ -34,22 +34,32 @@ pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
                 return 1
             }
         }
-        let port = settings.port
-        let .Some(address) = listen_address(settings.ip_addresses, port) else {
+        let .Some(address) = listen_address(settings.ip_addresses, settings.port) else {
             std.sys.Stdio.eprintln("IpAddresses in $dir/appsettings.json is '${settings.ip_addresses}': this server listens on one address, or on every one when it is empty")
             return 1
         }
-        let db = std.path.join(dir, "kavita.db")
+        match serve(settings, std.path.join(dir, "kavita.db"), address) {
+            .Ok(_) => (),
+            .Err(message) => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            }
+        }
+    }
+    0
+}
+
+/// Serves `db` on `address` until the server stops. The error is the text to print.
+priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Result<(), str> needs { std.sys.Host, http.WorkerLane, http.SseHub, http.PipeLane, http.Ticker } {
+    let port = settings.port
+    try {
         // Two ways into the database: noting a key's access gives up at once when another writer
         // holds it, while every other statement waits its turn.
         provide { sql.sqlite.Open(db, busy_ms: 0) } {
             provide { kavita.api.KeyAccessLog } {
                 provide { sql.sqlite.Open(db, .{}), Api(settings, kavita.api.route_table()) } {
                     let listener = try { open_listener(address, means_every_address(settings.ip_addresses))? } catch {
-                        ListenFailed { message } => {
-                            std.sys.Stdio.eprintln(message)
-                            return 1
-                        }
+                        ListenFailed { message } => return .Err(message.clone()),
                     }
                     defer { std.sys.Net.close(move listener) ?? () }
                     // "Every address" may have fallen back to IPv4, so only a chosen one is named.
@@ -59,8 +69,17 @@ pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
                 }
             }
         }
+    } catch {
+        std.sys.IoError { kind, path } => return .Err("the server stopped on $port: $kind $path"),
+        http.RouteConflict.Duplicate { .. }
+        | http.RouteConflict.AmbiguousParam { .. }
+        | http.RouteConflict.AmbiguousAffix { .. }
+        | http.RouteConflict.DuplicateRouteId { .. }
+        | http.RouteConflict.InvalidPattern { .. }
+        | http.RouteConflict.BacktrackLimitExceeded { .. } => return .Err("two routes of this server claim the same address"),
+        e => return .Err("cannot open $db: $e. Stop whatever else is using it, and check that it can be read and written"),
     }
-    0
+    .Ok(())
 }
 
 priv fn means_every_address(ip_addresses: str) -> bool {

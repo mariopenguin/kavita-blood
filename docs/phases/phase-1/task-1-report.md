@@ -147,3 +147,18 @@ let port = settings.port
   `picked=23 passed=23 failed=0`. `blood check` ok; `tools/step.sh` ran the full suite before committing.
 - One earlier test changed: "a v0.9.2 database is copied to backups and left alone" now changes a row
   between its two re-starts, since identical copies are no longer kept twice.
+
+### Step 1.9 (items 4-7): full disk, leftover file, open failure, README
+
+- Red, `blood test server/src/db/open_tests.blood server/src/main_tests.blood`: create said `"io" != "full"`,
+  resync `"io" != "full"`, the leftover `kavita.db.new` stayed, and the unopenable database ended in
+  `returned error sql.Error`.
+- Green, full `blood test`: `picked=137 passed=137 failed=0`; `blood check` ok; lint as before
+  (only `kavita.db.iso` among `db/` and `main`); `blood build` ok.
+- `sql` reports a full disk like damage, so `db/space.blood` watches the writes. SQLite writes to the
+  native descriptor, so the watch also withholds `native_fd`, only while creating or resyncing.
+- `main` now calls `serve`, which turns every failure into a message; `main` no longer has a `fails` row.
+- Manual: with another process holding an exclusive lock, the built server prints
+  `cannot open <dir>/kavita.db: Error.Busy. Stop whatever else is using it, ...` and exits 1.
+- Not covered: a disk already full when the first `appsettings.json` is written still says
+  "cannot read or write".

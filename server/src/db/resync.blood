@@ -23,15 +23,17 @@ priv fn resync(db: str, copy: str, root: str, settings: kavita.Settings) needs {
         .Err(e) => fail refusal_of(e),
     }
     if current { return }
-    try {
-        provide { sql.sqlite.Open(db, .{}) } {
-            sql.tx_write(|mut tx: sql.Tx| -> () {
-                provide { sql.InTx(tx.id()) } { update(wanted)? }
-            })?
+    provide { DiskNotes, DiskWatch } {
+        try {
+            provide { sql.sqlite.Open(db, .{}) } {
+                sql.tx_write(|mut tx: sql.Tx| -> () {
+                    provide { sql.InTx(tx.id()) } { update(wanted)? }
+                })?
+            }
+        } catch {
+            sql.Error.Busy => fail DbRefused.InUse,
+            _ => fail write_refusal(),
         }
-    } catch {
-        sql.Error.Busy => fail DbRefused.InUse,
-        _ => fail DbRefused.Io,
     }
 }
 
