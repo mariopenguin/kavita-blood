@@ -170,3 +170,19 @@ Commands, from the worktree:
 - `is-email-valid` is .NET's rule: one `@`, neither first nor last, no line break.
 - Comparator: 123/123 equal.
 - Concern: `oidc-authenticated` and the cookie rule of `refresh-account` assume no single sign-on.
+
+## Several sessions (4.11c)
+- `AspNetUserTokens.Value` holds one `<issued>:<SHA-256>` per session, joined by `;`, oldest first, in the
+  same row. A single entry, as stored until now, reads as before.
+- Sign-in, registration and `refresh-account` add one; a renewal replaces only its own, in the write
+  transaction that checks it. Every write drops expired and unreadable entries and keeps the newest 20.
+- Quirk: the SQL driver fails `sql.Error` on TEXT that is not UTF-8, which would have failed every sign-in
+  of that user. The value is read as a blob and decoded here; if it does not decode it holds no session.
+- Seen failing first: two devices renewing in turns (API and db), `refresh-account` leaving the other
+  session, the 21st session, expiry, damaged values. The two-at-once test already existed and still passes.
+- Compare: `tools/compare/compare.py tests/scenarios/sessions.json` with the original on 5015 and this
+  server on 5011: 11/11 equal, every step 200 on both.
+- `login_tests.blood` also asserted the old behaviour (the last token only); it now asserts both entries.
+- A new security stamp still refuses every renewal. The old entries stay in the row, unusable without an
+  access token of the new stamp, until they expire or are pushed out.
+

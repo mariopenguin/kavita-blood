@@ -223,7 +223,7 @@ test "an old hash is replaced once its password has been given, and signs old to
     }
 }
 
-test "the refresh token a sign-in answers is the one stored, and the last one only" {
+test "the refresh token a sign-in answers is stored, beside that of the other sessions" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("login")?
         let dir = t.path().clone()
@@ -236,8 +236,10 @@ test "the refresh token a sign-in answers is the one stored, and the last one on
             let second = refresh_token_in(login_body(named("Kim", "Passw0rd!")))?
             let stored = sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $kim".scalar<str>()?
             let now = std.sys.Clock.wall().ns / 1_000_000_000
-            assert kavita.auth.refresh_token_matches(stored, second, now)
-            assert !kavita.auth.refresh_token_matches(stored, first, now)
+            let entries = stored.split(";")
+            assert entries.len() == 2
+            assert kavita.auth.refresh_token_matches(entries[0], first, now)
+            assert kavita.auth.refresh_token_matches(entries[1], second, now)
             assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 1
         }
     }

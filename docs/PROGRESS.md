@@ -84,7 +84,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.10 `refresh-token` y `refresh-account`
 - [x] 4.11 `GET account`, `roles` y las rutas de solo lectura
 - [x] 4.11b Revisión de 4.9 a 4.11, junto con la 4.8e
-- [ ] 4.11c Mantener la sesión abierta en varios dispositivos a la vez
+- [x] 4.11c Mantener la sesión abierta en varios dispositivos a la vez
 - [ ] 4.11d Comprobar la 4.11c y avanzar `main`
 - [ ] 4.8d Que muchos inicios de sesión a la vez no paren el servidor
 - [ ] 4.12 Comparador con el original (`account.json`)
