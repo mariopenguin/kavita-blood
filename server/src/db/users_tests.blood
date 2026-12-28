@@ -1,0 +1,72 @@
+namespace kavita.db
+
+priv fn add(name: str, email: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let upper_name = normalized(name)
+    let upper_email = normalized(email)
+    sql"""
+        INSERT INTO AspNetUsers (UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, PasswordHash, SecurityStamp,
+            ConcurrencyStamp, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount, ApiKey, ConfirmationToken,
+            Created, CreatedUtc, LastActive, LastActiveUtc, RowVersion, AgeRestriction, AgeRestrictionIncludeUnknowns,
+            IdentityProvider, HasRunScrobbleEventGeneration, ScrobbleEventGenerationRan)
+        VALUES ($name, $upper_name, $email, $upper_email, 1, 'hash', 'STAMP', 'guid', 0, 0, 1, 2, NULL, NULL,
+            '2026-01-02 03:04:05', '2026-01-02 02:04:05', $NEVER, $NEVER, 7, -1, 0, 0, 0, $NEVER)
+        RETURNING Id
+        """.scalar<i64>()?
+}
+
+test "a user is found by name or e-mail whatever their case, and by id" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let id = add("Jo.Smith", "josé@ñandú.com")?
+            let .Some(found) = user_by_name("jo.smith")? else {
+                assert false
+                return
+            }
+            assert found.id == id && found.user_name == "Jo.Smith"
+            assert found.email == .Some("josé@ñandú.com") && found.password_hash == .Some("hash")
+            assert found.security_stamp == .Some("STAMP") && found.concurrency_stamp == .Some("guid")
+            assert found.email_confirmed && found.lockout_enabled && found.lockout_end == .None
+            assert found.access_failed_count == 2 && found.row_version == 7
+            assert found.age_restriction == -1 && !found.age_restriction_include_unknowns
+            assert found.identity_provider == 0 && found.oidc_id == .None && found.cover_image == .None
+            assert found.created == "2026-01-02 03:04:05" && found.created_utc == "2026-01-02 02:04:05"
+
+            let .Some(by_email) = user_by_email("JOSÉ@Ñandú.COM")? else {
+                assert false
+                return
+            }
+            assert by_email.id == id
+            let .Some(by_id) = user_by_id(id)? else {
+                assert false
+                return
+            }
+            assert by_id.user_name == "Jo.Smith"
+
+            assert user_by_name("jo.smit")? is .None
+            assert user_by_name("")? is .None
+            assert user_by_name("jo.smith' OR '1'='1")? is .None
+            assert user_by_email("jose@ñandú.com")? is .None
+            assert user_by_id(id + 1)? is .None
+        }
+    }
+}
+
+test "roles come by name, in the order of their ids" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+            let id = add("bob", "bob@x")?
+            assert roles_of(id)?.is_empty()
+            // Login (7) is written before Admin (1).
+            let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) VALUES ($id, 7), ($id, 1)".exec()?
+            assert std.text.join(roles_of(id)?, ",") == "Admin,Login"
+        }
+    }
+}

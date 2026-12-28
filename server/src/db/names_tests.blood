@@ -1,0 +1,10 @@
+namespace kavita.db
+
+test "names are upper-cased as the original upper-cases them" {
+    assert normalized("") == ""
+    assert normalized("Root.User+a_b@/-9") == "ROOT.USER+A_B@/-9"
+    // Taken from the NormalizedEmail the original wrote for this address: one character for one,
+    // nothing composed, and the dotless i and long s left as they are.
+    assert normalized("a@ſKϐᾳµςǅıİÿﬁẞẛͅéÅΩÅა𐐨ⅰ.com") == "A@ſKΒᾼΜΣǄıİŸﬁẞṠΙÉÅΩÅᲐ𐐀Ⅰ.COM"
+    assert normalized("josé.straße.ǆ.ı@ñandú.com") == "JOSÉ.STRAßE.Ǆ.ı@ÑANDÚ.COM"
+}

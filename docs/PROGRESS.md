@@ -55,7 +55,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 3.9 Llevar 1, 2 y 3 a `main`
 
 **4. Registro y login**
-- [ ] 4.1 Leer usuarios y roles de la base de datos
+- [x] 4.1 Leer usuarios y roles de la base de datos
 - [ ] 4.2 Crear un usuario con todas sus filas por defecto
 - [ ] 4.3 Comparar esas filas con las que crea el original
 - [ ] 4.4 JSON del usuario

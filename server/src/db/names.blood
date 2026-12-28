@@ -1,0 +1,13 @@
+/// The form in which Kavita's Identity stores a name or e-mail to find it again.
+namespace kavita.db
+
+/// Upper case, one character for one, as .NET's invariant culture does it. Unlike Unicode, .NET
+/// never turns a letter outside ASCII into an ASCII one, which would let `ſ` pass for `S`.
+pub fn normalized(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        let up = std.text.upper_char(c)
+        std.text.push_char(mut out, if c >= 128 && up < 128 { c } else { up })
+    }
+    out
+}
