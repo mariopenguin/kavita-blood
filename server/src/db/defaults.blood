@@ -1,0 +1,54 @@
+/// What Kavita gives every new user, from its `Defaults` class and entity initializers.
+namespace kavita.db
+
+/// Name, stream type and position of the home page's rows.
+priv const DASHBOARD_STREAMS: [(str, i64, i64); 3] = [
+    ("on-deck", 1, 0),
+    ("recently-updated", 2, 1),
+    ("newly-added", 3, 2),
+]
+
+/// Name, stream type and position of the side bar's entries.
+priv const SIDE_NAV_STREAMS: [(str, i64, i64); 6] = [
+    ("want-to-read", 8, 1),
+    ("collections", 1, 2),
+    ("reading-lists", 2, 3),
+    ("bookmarks", 3, 4),
+    ("all-series", 7, 5),
+    ("browse-authors", 9, 6),
+]
+
+/// Name, length and provider, in the order that gives the original's ids.
+priv const AUTH_KEYS: [(str, u64, i64); 3] = [
+    ("opds", 32, 1),
+    ("image-only", 32, 1),
+    ("Kobo Sync", 8, 0),
+]
+
+/// The services that can follow a user's reading, by name and number.
+priv const SCROBBLE_PROVIDERS: [(str, i64); 4] = [
+    ("Hardcover", 5),
+    ("AniList", 1),
+    ("MangaBaka", 6),
+    ("Mal", 2),
+]
+
+priv const SCROBBLE_ACCOUNT_TAIL: str = r#","UserName":"","AuthenticationToken":"","RefreshToken":"","ValidUntilUtc":"0001-01-01T00:00:00","LastSyncedUtc":"0001-01-01T00:00:00","ScrobbleEventGenerationRan":"0001-01-01T00:00:00","Settings":{"ProgressScrobbling":true,"WantToReadSync":true,"RatingScrobbling":true,"ReviewsScrobbling":false,"ReviewScrobbleTarget":0,"AllLibraries":true,"Libraries":[],"HighestAgeRating":-1,"InactiveSeriesRule":{"Enabled":false,"Days":0,"TransitionStatus":0,"ExcludedPublicationStatus":null},"DroppedSeriesRule":{"Enabled":false,"Days":0,"TransitionStatus":0,"ExcludedPublicationStatus":null}}}"#
+
+priv const HIGHLIGHT_SLOTS: str = r#"[{"Id":1,"SlotNumber":0,"Color":{"R":0,"G":255,"B":255,"A":0.4}},{"Id":2,"SlotNumber":1,"Color":{"R":0,"G":255,"B":0,"A":0.4}},{"Id":3,"SlotNumber":2,"Color":{"R":255,"G":255,"B":0,"A":0.4}},{"Id":4,"SlotNumber":3,"Color":{"R":255,"G":165,"B":0,"A":0.4}},{"Id":5,"SlotNumber":4,"Color":{"R":255,"G":0,"B":255,"A":0.4}}]"#
+
+priv const KOBO_SYNC_PREFERENCES: str = r#"{"SyncItemLimit":100,"ForwardToKoboStore":true,"CreateOnDeckCollection":true,"LibrarySyncEnabled":false,"SyncLibraries":[],"ReadingListSyncEnabled":false,"SyncReadingLists":[],"CollectionSyncEnabled":false,"SyncCollections":[],"ManagedCollection":0,"HasManagedCollection":false}"#
+
+priv const OPDS_PREFERENCES: str = r#"{"EmbedProgressIndicator":true,"IncludeContinueFrom":true}"#
+
+priv const SOCIAL_PREFERENCES: str = r#"{"ShareReviews":false,"ShareAnnotations":false,"ViewOtherAnnotations":false,"SocialLibraries":[],"SocialMaxAgeRating":-1,"SocialIncludeUnknowns":true,"ShareProfile":false}"#
+
+/// The text of `AspNetUsers.ScrobbleProviders`: one empty account for each service.
+priv fn scrobble_providers() -> str {
+    let accounts: Vec<str> = []
+    for (name, number) in SCROBBLE_PROVIDERS {
+        accounts.push("\"$name\":{\"Provider\":$number$SCROBBLE_ACCOUNT_TAIL")
+    }
+    let all = std.text.join(accounts, ",")
+    "{$all}"
+}

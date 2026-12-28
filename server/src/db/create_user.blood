@@ -1,0 +1,115 @@
+/// Writes a new person and every row Kavita expects to find for one.
+namespace kavita.db
+
+/// How often the original has saved the row once registration is over. It is only a counter for
+/// optimistic concurrency, kept so that the rows of both servers compare equal.
+priv const ROW_VERSION: i64 = 10
+
+/// The new user's id. Everything is written in one transaction, which becomes part of the
+/// caller's when there is one. The e-mail counts as confirmed, as for the first admin.
+pub fn create_user(name: str, email: str, password_hash: str, roles: Vec<str>) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let now = std.sys.Clock.wall()
+    sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        provide { sql.InTx(tx.id()) } {
+            let id = insert_user(name, email, password_hash, now)?
+            insert_roles(id, roles)?
+            insert_preferences(id)?
+            insert_streams(id)?
+            insert_reading_profile(id)?
+            insert_auth_keys(id, now)?
+            id
+        }
+    })?
+}
+
+priv fn insert_user(name: str, email: str, password_hash: str, now: std.time.Timestamp) -> i64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let normalized_name = normalized(name)
+    let normalized_email = normalized(email)
+    let stamp_of_security = kavita.auth.new_stamp()?
+    let concurrency = new_guid()?
+    let providers = scrobble_providers()
+    let local = local_stamp(now)
+    let utc = stamp(now)
+    let version = ROW_VERSION
+    sql"""
+        INSERT INTO AspNetUsers (UserName, NormalizedUserName, Email, NormalizedEmail, EmailConfirmed, PasswordHash, SecurityStamp,
+            ConcurrencyStamp, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount, Created, CreatedUtc,
+            LastActive, LastActiveUtc, RowVersion, AgeRestriction, AgeRestrictionIncludeUnknowns, IdentityProvider,
+            HasRunScrobbleEventGeneration, ScrobbleEventGenerationRan, ScrobbleProviders)
+        VALUES ($name, $normalized_name, $email, $normalized_email, 1, $password_hash, $stamp_of_security,
+            $concurrency, 0, 0, 1, 0, $local, $utc,
+            $NEVER, $NEVER, $version, -1, 0, 0,
+            0, $NEVER, $providers)
+        RETURNING Id
+        """.scalar<i64>()?
+}
+
+/// Names that are no role are passed over, as the original does.
+priv fn insert_roles(user_id: i64, roles: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    for role in roles {
+        let wanted = normalized(role)
+        let _ = sql"INSERT OR IGNORE INTO AspNetUserRoles (UserId, RoleId) SELECT $user_id, Id FROM AspNetRoles WHERE NormalizedName = $wanted".exec()?
+    }
+}
+
+priv fn insert_preferences(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let slots = HIGHLIGHT_SLOTS
+    let kobo = KOBO_SYNC_PREFERENCES
+    let opds = OPDS_PREFERENCES
+    let social = SOCIAL_PREFERENCES
+    let no_key_binds = "{}"
+    let theme = sql"SELECT Id FROM SiteTheme WHERE IsDefault = 1 ORDER BY Id LIMIT 1".scalar<i64>()?
+    let _ = sql"""
+        INSERT INTO AppUserPreferences (AppUserId, ThemeId, Locale, BookReaderHighlightSlots, CustomKeyBinds, KoboSyncPreferences,
+            OpdsPreferences, SocialPreferences, AllowAutomaticWebtoonReaderDetection, AniListScrobblingEnabled, AutoCloseMenu,
+            BackgroundColor, BlurUnreadSummaries, BookReaderFontFamily, BookReaderFontSize, BookReaderImmersiveMode,
+            BookReaderLayoutMode, BookReaderLineSpacing, BookReaderMargin, BookReaderReadingDirection, BookReaderTapToPaginate,
+            BookReaderWritingStyle, BookThemeName, CollapseSeriesRelationships, ColorScapeEnabled, DataSaver, EmulateBook,
+            GlobalPageLayoutMode, LayoutMode, NoTransitions, OnDeckProgressDays, OnDeckUpdateDays, PageSplitOption,
+            PdfScrollMode, PdfSpreadMode, PdfTheme, PromptForDownloadSize, PromptForRereadsAfter, ReaderMode, ReadingDirection,
+            ScalingOption, ShareReviews, ShowScreenHints, SwipeToPaginate, WantToReadSync)
+        VALUES ($user_id, $theme, 'en', $slots, $no_key_binds, $kobo,
+            $opds, $social, 0, 0, 1,
+            '#000000', 0, 'Default', 100, 0,
+            0, 100, 15, 0, 0,
+            0, 'Dark', 0, 1, 0, 0,
+            0, 1, 0, 30, 7, 3,
+            0, 0, 0, 1, 30, 0, 0,
+            3, 0, 1, 0, 0)
+        """.exec()?
+}
+
+priv fn insert_streams(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    for (name, stream_type, position) in DASHBOARD_STREAMS {
+        let _ = sql"INSERT INTO AppUserDashboardStream (Name, IsProvided, \"Order\", StreamType, Visible, AppUserId) VALUES ($name, 1, $position, $stream_type, 1, $user_id)".exec()?
+    }
+    for (name, stream_type, position) in SIDE_NAV_STREAMS {
+        let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", StreamType, Visible, AppUserId) VALUES ($name, 1, $position, $stream_type, 1, $user_id)".exec()?
+    }
+}
+
+priv fn insert_reading_profile(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let none = "[]"
+    let _ = sql"""
+        INSERT INTO AppUserReadingProfiles (AppUserId, Name, NormalizedName, Kind, DeviceIds, LibraryIds, SeriesIds,
+            AllowAutomaticWebtoonReaderDetection, AutoCloseMenu, BackgroundColor, BookReaderFontFamily, BookReaderFontSize,
+            BookReaderImmersiveMode, BookReaderLayoutMode, BookReaderLineSpacing, BookReaderMargin, BookReaderReadingDirection,
+            BookReaderTapToPaginate, BookReaderWritingStyle, BookThemeName, DisableWidthOverride, EmulateBook, LayoutMode,
+            PageSplitOption, PdfScrollMode, PdfSpreadMode, PdfTheme, ReaderMode, ReadingDirection, ScalingOption,
+            ShowScreenHints, SwipeToPaginate, BookReaderDisableBookmarkIcon)
+        VALUES ($user_id, 'Default Profile', 'defaultprofile', 0, $none, $none, $none,
+            0, 1, '#000000', 'Default', 100,
+            0, 0, 100, 15, 0,
+            0, 0, 'Dark', 0, 0, 1,
+            3, 0, 0, 0, 0, 0, 3,
+            1, 0, 0)
+        """.exec()?
+}
+
+priv fn insert_auth_keys(user_id: i64, now: std.time.Timestamp) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let created = stamp(now)
+    for (name, length, provider) in AUTH_KEYS {
+        let key = kavita.auth.new_api_key(length)?
+        let _ = sql"INSERT INTO AppUserAuthKey (\"Key\", Name, CreatedAtUtc, Provider, AppUserId) VALUES ($key, $name, $created, $provider, $user_id)".exec()?
+    }
+}
