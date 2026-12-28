@@ -78,6 +78,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.9 Guardar, usar una sola vez y caducar el token de renovación
 - [x] 4.10 `refresh-token` y `refresh-account`
 - [x] 4.11 `GET account`, `roles` y las rutas de solo lectura
+- [ ] 4.11b Revisión de 4.9 a 4.11, junto con la 4.8e
 - [ ] 4.8d Que muchos inicios de sesión a la vez no paren el servidor
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`

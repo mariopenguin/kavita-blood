@@ -99,3 +99,6 @@ Ruling: password sign-in turned off by the owner is respected although OIDC is n
 Ruling: main may move before 4.8d, since nobody runs this server yet and the stall is written down; phase 1 does not close without 4.8d.
 Task 4: steps 4.1-4.5 complete (1e5fb05..ad892f4, scoped re-review approved). main waits for 4.8c and its check, since the same history holds 4.6.
 Deferred minors: json_scan.blood:117 quotes the rest of a bad body without a limit (cap it, 16 KB); a property name with both a lone surrogate and invalid UTF-8 is ignored, not refused (body.blood:137); two texts for `{"a":/x}` and for text after a root null.
+Task 4: steps 4.9-4.11 done (79a77e0, d4142a0, 99e8896), 201/201 tests, 123/123 answers equal to the original. Not reviewed yet: one review covers them and 4.8c (4.8e + 4.11b), after which main moves.
+Ruling: refresh tokens stay single use, and a locked account cannot renew with one, stricter than the original on purpose — if wrong, two browser tabs renewing at once could sign one of them out. Phase 2 must test that with the real web client, two tabs open, and allow a short grace period if it happens.
+Note for the OIDC work: oidc-authenticated always answers false and the cookie rule of refresh-account assumes there is no single sign-on.
