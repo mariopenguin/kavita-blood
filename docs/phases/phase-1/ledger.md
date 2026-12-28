@@ -91,3 +91,9 @@ Note: first-user.sh checks nothing in an ordinary test run; Task 8 must run it.
 Plan for main: the fix branch starts from fe59f7a plus notes and holds no unreviewed sign-in code, so main can move to its last own commit once re-reviewed.
 Correction: 4.6 (d15863d) was saved before the fix branch was made, so that branch (from 2e4b7f1) does hold unreviewed sign-in code. The re-review in 4.5e therefore covers 4.6 as well, and main moves after it.
 Task 4: steps 4.5-4.8 done (ee4538e, d15863d, 590ec89, merged up to 7dbf380), 175/175 tests, 77/77 answers equal to the original. Review of 4.6-4.8 running on its own; steps 4.9-4.11 dispatched to a fresh agent in worktree task-4. main moves once that review and the one of the fixes (4.5e) are both clean.
+Task 4: fix round 1/5 of steps 4.1-4.5 done (35dd12f, ad892f4, merged b423560), 190/190 tests; scoped re-review running (4.5e).
+Ruling: left different from the original: order of the empty property name in the error list, text for a BOM-only body, path of a non-UTF-8 name, and keeping the admin when only the answer fails after the commit (the person can then sign in; the original deletes the user) — costs small changes if wrong.
+Note: the original does not start with NULL highlight slots, so such a database is rare.
+Task 4: review of 4.6-4.8 (d15863d..b98e1ec): needs fixes, no Critical, 3 Important, 4 Minor. Fix round 1/5: task-4-fixes-2.md. 4.8c now; 4.8d (workers) after 4.11, because it touches the same handlers.
+Ruling: password sign-in turned off by the owner is respected although OIDC is not ported yet: opening an account the owner closed is worse than having to change the setting — costs a support question if wrong. API keys still sign in, as in the original.
+Ruling: main may move before 4.8d, since nobody runs this server yet and the stall is written down; phase 1 does not close without 4.8d.
