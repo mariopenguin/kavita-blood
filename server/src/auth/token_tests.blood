@@ -1,0 +1,170 @@
+namespace kavita.auth
+
+// Issued by a throwaway Kavita v0.9.2 instance; the key protects nothing.
+const KAVITA_KEY: str = "Nyvz0VvPefqk15kYzjMtvmgXm3MYOPcnTmF4bpgBb3pMFfNfomlptzm4e167LgV09Cadwlb7AoE1kJQbHxiU46wldwZsTLxYuuX7VcFsAgNeW5hn7PzlUp+TOsepXPxT09lis2R7OytUYihLmpFg1EskC63N5J4IuUFOmyBzr1HUJDvKCd6+DVrbykvOGg1iqInVePOKio1kzpkFyO45nhC5UQ5bX3G19SSDZ1inb5ZhWEe8gY+mqiruKjWNXyTaoxDKEpVZKC3I5p21Xa4gcOFECf8e9qI+hNmgIuoKdGQU5twJjFMhF1kcnNFx077NW4c16b3ubY5LRusR3A=="
+const KAVITA_TOKEN: str = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJuYW1lIjoiYWRtaW4iLCJuYW1laWQiOiIxIiwiU2VjdXJpdHlTdGFtcCI6IkdBUkc1VEFBSFE1S0NMR0FBTlFXNE9JWE00UTJRRlVIIiwicm9sZSI6WyJBZG1pbiIsIkxvZ2luIl0sIm5iZiI6MTc5ODQ3MjYyNCwiZXhwIjoxNzk4NzMxODI0LCJpYXQiOjE3OTg0NzI2MjR9.xGReozSpo25Uo0t0BiGNg1sXB1BZcy-JI8XQSoQf69aFbvJ9LDHbJeTAZOzv2gKXyhjX_2Hx2_Vp-5KsH6JlZA"
+
+const ISSUED: i64 = 1_798_472_624
+const EXPIRES: i64 = 1_798_731_824
+
+priv fn session(move roles: Vec<str>) -> Session {
+    Session { user_id: 7, username: "ana \"a\" ñ", stamp: "STAMP", roles }
+}
+
+priv fn payload_of(token: str) -> str {
+    let parts = token.split(".")
+    if parts.len() != 3 { return "" }
+    let .Ok(bytes) = try std.enc.base64_decode_vec(parts[1], .UrlNoPad) else { return "" }
+    let .Ok(text) = try std.text.from_utf8(bytes) else { return "" }
+    text
+}
+
+priv fn signed(payload: str, alg: jwt.Algorithm, key: str) -> str {
+    let signing = match alg {
+        .HS256 => try jwt.SigningKey.hs256(std.bytes.of_str(key)),
+        _ => try jwt.SigningKey.hs512(std.bytes.of_str(key)),
+    }
+    let .Ok(k) = signing else { return "" }
+    let .Ok(token) = try jwt.sign_raw_payload(jwt.Header.new(alg), std.bytes.of_str(payload), k) else { return "" }
+    token
+}
+
+test "a token issued by Kavita is read" {
+    let .Some(s) = read(KAVITA_TOKEN, KAVITA_KEY, ISSUED + 60) else {
+        assert false
+        return
+    }
+    assert s.user_id == 1
+    assert s.username == "admin"
+    assert s.stamp == "GARG5TAAHQ5KCLGAANQW4OIXM4Q2QFUH"
+    assert s.roles.len() == 2
+    assert s.roles[0] == "Admin"
+    assert s.roles[1] == "Login"
+}
+
+test "issuing writes the claims Kavita writes, in its order" {
+    let admin = Session { user_id: 1, username: "admin", stamp: "GARG5TAAHQ5KCLGAANQW4OIXM4Q2QFUH", roles: ["Admin", "Login"] }
+    // HS512 is deterministic, so the same claims give the original's very bytes.
+    assert issue(admin, KAVITA_KEY, ISSUED)? == KAVITA_TOKEN
+}
+
+test "one role is text, several are a list, none is left out" {
+    let one = payload_of(issue(session(["Login"]), KAVITA_KEY, 1000)?)
+    assert one == "{\"name\":\"ana \\\"a\\\" ñ\",\"nameid\":\"7\",\"SecurityStamp\":\"STAMP\",\"role\":\"Login\",\"nbf\":1000,\"exp\":260200,\"iat\":1000}"
+    let two = payload_of(issue(session(["Login", "Bookmark"]), KAVITA_KEY, 1000)?)
+    assert two.contains("\"role\":[\"Login\",\"Bookmark\"],\"nbf\"")
+    let none = payload_of(issue(session([]), KAVITA_KEY, 1000)?)
+    assert none.contains("\"SecurityStamp\":\"STAMP\",\"nbf\"")
+}
+
+test "an issued token is read back" {
+    for count in 0..3 {
+        let roles: Vec<str> = []
+        for i in 0..count { roles.push("R$i") }
+        let .Some(s) = read(issue(session(move roles), KAVITA_KEY, 1000)?, KAVITA_KEY, 1000) else {
+            assert false
+            return
+        }
+        assert s.user_id == 7
+        assert s.username == "ana \"a\" ñ"
+        assert s.stamp == "STAMP"
+        assert s.roles.len() == count
+    }
+}
+
+// The original allows five minutes of clock difference (the .NET default, which it keeps).
+test "an expired token is not read once the five minutes of allowance pass" {
+    assert read(KAVITA_TOKEN, KAVITA_KEY, EXPIRES + 299).is_some()
+    assert read(KAVITA_TOKEN, KAVITA_KEY, EXPIRES + 300).is_none()
+    assert read(KAVITA_TOKEN, KAVITA_KEY, ISSUED - 300).is_some()
+    assert read(KAVITA_TOKEN, KAVITA_KEY, ISSUED - 301).is_none()
+}
+
+test "another key, or a short one, does not read it" {
+    assert read(KAVITA_TOKEN, KAVITA_KEY.replace("N", "M"), ISSUED).is_none()
+    assert read(KAVITA_TOKEN, "short", ISSUED).is_none()
+}
+
+test "a key under 64 bytes is reported, not signed with" {
+    let outcome = try issue(session([]), "short", ISSUED)
+    assert outcome is .Err(.KeyTooShort { min: 64, actual: 5 })
+}
+
+test "a username with control characters is escaped and comes back whole" {
+    let odd = Session { user_id: 7, username: "a\nb\tc\rd\x01e\0f", stamp: "STAMP", roles: [] }
+    let token = issue(odd, KAVITA_KEY, 1000)?
+    assert payload_of(token).contains("\"name\":\"a\\nb\\tc\\rd\\u0001e\\u0000f\"")
+    let .Some(s) = read(token, KAVITA_KEY, 1000) else {
+        assert false
+        return
+    }
+    assert s.username == odd.username
+}
+
+const PAYLOAD: str = "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",\"exp\":2000}"
+
+test "only HS512 is accepted" {
+    assert read(signed(PAYLOAD, .HS512, KAVITA_KEY), KAVITA_KEY, 1000).is_some()
+    assert read(signed(PAYLOAD, .HS256, KAVITA_KEY), KAVITA_KEY, 1000).is_none()
+    // {"alg":"none","typ":"JWT"}
+    let body = std.enc.base64_str(std.bytes.of_str(PAYLOAD), .UrlNoPad)
+    assert read("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.", KAVITA_KEY, 1000).is_none()
+    assert read("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.AAAA", KAVITA_KEY, 1000).is_none()
+}
+
+test "malformed text is not read" {
+    for bad in ["", ".", "..", "a.b.c", "abc", "eyJ9.eyJ9.AAAA", "ñ.ñ.ñ"] {
+        assert read(bad, KAVITA_KEY, 1000).is_none()
+    }
+    assert read("$KAVITA_TOKEN.x", KAVITA_KEY, ISSUED).is_none()
+}
+
+test "a signed token with missing or wrongly typed claims is not read" {
+    let bad: Vec<str> = [
+        "{\"nameid\":\"1\",\"SecurityStamp\":\"S\",\"exp\":2000}",
+        "{\"name\":\"a\",\"SecurityStamp\":\"S\",\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"1\",\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\"}",
+        "{\"name\":\"a\",\"nameid\":\"x\",\"SecurityStamp\":\"S\",\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"99999999999999999999\",\"SecurityStamp\":\"S\",\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":1,\"SecurityStamp\":\"S\",\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":null,\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",\"role\":5,\"exp\":2000}",
+        "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",\"role\":[\"A\",5],\"exp\":2000}",
+    ]
+    for payload in bad {
+        let token = signed(payload, .HS512, KAVITA_KEY)
+        assert token != ""
+        assert read(token, KAVITA_KEY, 1000).is_none()
+    }
+}
+
+test "the refresh reader takes a token whatever its lifetime" {
+    assert read(KAVITA_TOKEN, KAVITA_KEY, std.i64.MAX).is_none()
+    let .Some(s) = read_for_refresh(KAVITA_TOKEN, KAVITA_KEY) else {
+        assert false
+        return
+    }
+    assert s.user_id == 1
+    assert s.stamp == "GARG5TAAHQ5KCLGAANQW4OIXM4Q2QFUH"
+    assert s.roles.len() == 2
+    // Long expired, not yet valid, and the ends of the range.
+    for times in ["\"exp\":1", "\"nbf\":9223372036854775807,\"exp\":9223372036854775807", "\"exp\":-9223372036854775808"] {
+        let payload = "{\"name\":\"a\",\"nameid\":\"1\",\"SecurityStamp\":\"S\",$times}"
+        assert read_for_refresh(signed(payload, .HS512, KAVITA_KEY), KAVITA_KEY).is_some()
+    }
+}
+
+test "the refresh reader still checks the signature, the algorithm and the claims" {
+    assert read_for_refresh(KAVITA_TOKEN, KAVITA_KEY.replace("N", "M")).is_none()
+    assert read_for_refresh(KAVITA_TOKEN, "short").is_none()
+    assert read_for_refresh(signed(PAYLOAD, .HS256, KAVITA_KEY), KAVITA_KEY).is_none()
+    let body = std.enc.base64_str(std.bytes.of_str(PAYLOAD), .UrlNoPad)
+    assert read_for_refresh("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.", KAVITA_KEY).is_none()
+    assert read_for_refresh("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.$body.AAAA", KAVITA_KEY).is_none()
+    for bad in ["", "..", "a.b.c", "$KAVITA_TOKEN.x"] {
+        assert read_for_refresh(bad, KAVITA_KEY).is_none()
+    }
+    let wrong = "{\"name\":\"a\",\"nameid\":1,\"SecurityStamp\":\"S\",\"exp\":1}"
+    assert read_for_refresh(signed(wrong, .HS512, KAVITA_KEY), KAVITA_KEY).is_none()
+}

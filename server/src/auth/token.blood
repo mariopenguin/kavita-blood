@@ -1,0 +1,110 @@
+/// The access token: a JWT signed with HS512, with the claims Kavita writes.
+namespace kavita.auth
+
+priv const LIFETIME_SECONDS: i64 = 259_200
+// Kavita leaves .NET's default allowance for clock differences in place.
+priv const CLOCK_SKEW_SECONDS: u64 = 300
+
+/// Why no token was made.
+@derive(Copy)
+pub enum TokenError {
+    /// HS512 needs a key this long; the original refuses to sign with a shorter one too.
+    KeyTooShort { min: u64, actual: u64 }
+    NotSigned
+}
+
+/// Who a token speaks for. `stamp` is the user's security stamp when the token was issued.
+pub struct Session {
+    pub user_id: i64
+    pub username: str
+    pub stamp: str
+    pub roles: Vec<str>
+}
+
+priv fn put_text(mut out: std.bytes.Bytes, text: str) {
+    std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
+}
+
+// Written by hand because the order and the shape of `role` must be Kavita's.
+priv fn claims(s: Session, now: i64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"name\":")
+    put_text(mut out, s.username)
+    out.push_str(",\"nameid\":\"")
+    out.push_i64(s.user_id)
+    out.push_str("\",\"SecurityStamp\":")
+    put_text(mut out, s.stamp)
+    if s.roles.len() == 1 {
+        out.push_str(",\"role\":")
+        put_text(mut out, s.roles[0])
+    } else if s.roles.len() > 1 {
+        out.push_str(",\"role\":[")
+        for i in 0..s.roles.len() {
+            if i > 0 { out.push_str(",") }
+            put_text(mut out, s.roles[i])
+        }
+        out.push_str("]")
+    }
+    out.push_str(",\"nbf\":")
+    out.push_i64(now)
+    out.push_str(",\"exp\":")
+    out.push_i64(std.i64.saturating_add(now, LIFETIME_SECONDS))
+    out.push_str(",\"iat\":")
+    out.push_i64(now)
+    out.push_str("}")
+    out
+}
+
+/// A token for `s`, valid for three days from `now` (Unix seconds).
+pub fn issue(s: Session, key: str, now: i64) -> str fails { TokenError } {
+    // The key's length is all `hs512` checks.
+    let .Ok(signer) = try jwt.SigningKey.hs512(key) else {
+        fail TokenError.KeyTooShort { min: jwt.Algorithm.min_hmac_key_len(.HS512), actual: key.len() }
+    }
+    let payload = claims(s, now)
+    let .Ok(token) = try jwt.sign_raw_payload(jwt.Header.new(.HS512), payload.view_of(), signer) else {
+        fail TokenError.NotSigned
+    }
+    token
+}
+
+priv fn session_of(payload: str) -> Session fails { std.json.Bad, std.Malformed, std.Overflow } {
+    let root = std.json.Cursor.new(payload)
+    let roles: Vec<str> = []
+    if root.get_field("role")? is .Some(role) {
+        if role.kind()? is .Array {
+            let list = role
+            while list.next_elem()? is .Some(item) { roles.push(item.as_str()?) }
+        } else {
+            roles.push(role.as_str()?)
+        }
+    }
+    Session {
+        user_id: std.num.parse_i64(root.field("nameid")?.as_str()?)?,
+        username: root.field("name")?.as_str()?,
+        stamp: root.field("SecurityStamp")?.as_str()?,
+        roles,
+    }
+}
+
+// The signature, the algorithm and the claims. `leeway` decides how much the lifetime matters.
+priv fn verified_session(token: str, key: str, now: i64, leeway: u64) -> Option<Session> {
+    let .Ok(verifier) = try jwt.VerifyingKey.hs512(key) else { return .None }
+    let policy = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.HS512), now, leeway }
+    let .Ok(verified) = try jwt.verify(token, verifier, policy) else { return .None }
+    (try session_of(verified.payload_json)).ok()
+}
+
+/// The session in `token`, if it was signed with `key` and is valid at `now`. The caller still
+/// has to compare the stamp with the user's current one.
+pub fn read(token: str, key: str, now: i64) -> Option<Session> {
+    verified_session(token, key, now, CLOCK_SKEW_SECONDS)
+}
+
+/// The session in `token` even if it has expired, for renewing it as the original does. It proves
+/// identity only together with a valid refresh token, a stamp equal to the user's current one and
+/// an account that may still sign in; never accept it on its own.
+pub fn read_for_refresh(token: str, key: str) -> Option<Session> {
+    // An allowance no time can exceed switches the lifetime checks off.
+    verified_session(token, key, 0, std.u64.MAX)
+}
