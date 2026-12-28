@@ -1,0 +1,15 @@
+namespace kavita.db
+
+// Does nothing in an ordinary run: tools/compare/first-user.sh sets the folder to write to.
+test "writes the first user for the comparison" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("KAVITA_COMPARE_DIR") is .Some(dir) {
+            assert open_config(dir) is .Ok(_)
+            provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
+                let roles: Vec<str> = ["Admin", "Login"]
+                let hash = kavita.auth.hash_password("Passw0rd!")?
+                let _ = create_user("Root.User", "josé.straße.ǆ.ı@ñandú.com", hash, roles)?
+            }
+        }
+    }
+}
