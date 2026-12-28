@@ -44,6 +44,12 @@ pub fn not_found() -> http.Response needs { std.sys.Random } {
     problem(404, move body)
 }
 
+/// The answer to a body that is not of a type the route reads.
+pub fn unsupported_media_type() -> http.Response needs { std.sys.Random } {
+    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.16\",\"title\":\"Unsupported Media Type\",\"status\":415,\"traceId\":\"${trace_id()}\"}"
+    problem(415, move body)
+}
+
 /// The `400` of a request that fails model validation; `errors` pairs a field with a message.
 pub fn validation(errors: Vec<(str, str)>) -> http.Response needs { std.sys.Random } {
     let fields = Map.new<str, Vec<str>>()

@@ -49,3 +49,10 @@
 ## Lint
 `blood lint`: the only new warnings are `unwired_export` for `create_user`, `user_by_*` and `user_dto`,
 which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
+
+## 4.5a Request bodies
+- `api/body.blood`: `read_fields(req, dto, param, names)` returns the text fields or the original's refusal
+  (415; 400 with `""`, `$`, `$.name` keys). `api/json_scan.blood`: a strict walk that knows where and why
+  text stops being JSON, 32 containers deep. `answer.blood` gained `unsupported_media_type`.
+- Not copied: a `charset=utf-16` body is a 415 here (the original transcodes it).
+- Quirk: `Cursor.as_str` turns a lone surrogate into U+FFFD; `Pull.with_surrogates(.., .Reject)` refuses it.
