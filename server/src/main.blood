@@ -8,7 +8,7 @@ priv const BACKLOG: i32 = 1024
 priv const DEFAULT_IP_ADDRESSES: str = "0.0.0.0,::"
 
 /// The HTTP server over `table`. The settings and the database are opened once, at start-up.
-pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random } {
+pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         kavita.api.add_routes(table.view_of(), mut b)?
     }

@@ -38,29 +38,35 @@ pub fn route_table() -> Vec<Route> {
     ]
 }
 
-/// Each route is registered under its place in the table, which `respond` looks it up by.
+/// Gives the router every pattern, only for it to refuse routes that collide: `respond` does
+/// the matching.
 pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteConflict } {
     for i in 0..table.len() {
-        b.add(table[i].method, table[i].path, i.to_u32())?
+        let pattern = canonical_pattern(table[i].path)
+        b.add(table[i].method, pattern, i.to_u32())?
     }
 }
 
 /// The answer to a request: the route's rule first, and its action only if the rule holds.
-pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock } {
-    // A database failure is not a `401`: a client would take that as the end of its session.
-    let .Ok(answer) = try answer_route(table, req, token_key) else { return http.Response.empty(500) }
-    answer
+pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    // The original answers a wrong method like an unknown path, with an empty `404`.
+    let .Some(found) = find_route(table, req.method(), req.path()) else { return http.Response.empty(404) }
+    let at = found.at
+    try {
+        answer_route(table[at].access, table[at].action, found.params, req, token_key)?
+    } catch {
+        // Only what the table and the error's kind say: a request can hold keys and passwords.
+        e => {
+            std.sys.Stdio.eprintln("${table[at].method.name()} ${table[at].path}: database $e")
+            // Not a `401`: a client would take that as the end of its session.
+            http.Response.empty(500)
+        },
+    }
 }
 
-priv fn answer_route(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    // The original answers a wrong method like an unknown path, with an empty `404`.
-    if http.unmatched_response(req) is .Some(_) { return http.Response.empty(404) }
-    let at = req.route_id.to_u64()
-    if at >= table.len() { return http.Response.empty(404) }
-    let access = table[at].access
-    let action = table[at].action
+priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     // An open route still learns who is asking, and a bad credential does not close it.
-    if access is .Anyone { return run(action, identify(req, token_key)?, req) }
+    if access is .Anyone { return run(action, identify(req, token_key)?, params, req) }
 
     let caller = match move authenticate(req, token_key)? {
         .Known(caller) => caller,
@@ -77,12 +83,13 @@ priv fn answer_route(table: [Route], req: http.Request, token_key: str) -> http.
     }
     if admin_only && !caller.is_admin() { return forbidden() }
     if writes && caller.is_read_only() { return read_only_refusal(caller.user_id)? }
-    run(action, .Some(move caller), req)
+    run(action, .Some(move caller), params, req)
 }
 
-/// `caller` is `.None` only on an `Anyone` route. A handler that needs services or can fail adds
+/// `caller` is `.None` only on an `Anyone` route. `params` are the path's parameters in order,
+/// still percent-encoded as they were sent; `req.param` does not see them. A handler that needs services or can fail adds
 /// them to this signature, and to `respond`'s.
-priv fn run(action: Action, _caller: Option<Caller>, _req: http.Request) -> http.Response {
+priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, _req: http.Request) -> http.Response {
     match action {
         .Health => text(200, "Ok"),
     }

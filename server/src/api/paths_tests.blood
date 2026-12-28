@@ -1,0 +1,88 @@
+/// Which spellings mean a route was checked against the running original v0.9.2.
+namespace kavita.api
+
+priv fn path_table() -> Vec<Route> {
+    [
+        route(.Get, "/api/health", .Anyone, .Health),
+        route(.Get, "/api/Account", .SignedIn, .Health),
+        route(.Get, "/api/item/{id}", .SignedIn, .Health),
+        route(.Get, "/api/item/all", .Admin, .Health),
+        route(.Post, "/api/item/new", .Admin, .Health),
+        route(.Get, "/api/opds/{apiKey}/libraries", .Anyone, .Health),
+    ]
+}
+
+/// The declared path a request lands on with its parameters, or `404`.
+priv fn lands(method: http.Method, path: str) -> str {
+    let table = path_table()
+    match find_route(table.view_of(), method, path) {
+        .Some(found) => "${table[found.at].path} ${std.text.join(found.params, "|")}",
+        .None => "404",
+    }
+}
+
+test "letters match in either case and one trailing slash is taken" {
+    for path in ["/api/health", "/API/Health", "/Api/hEALTH", "/api/health/", "/API/HEALTH/"] {
+        assert lands(.Get, path) == "/api/health "
+    }
+    assert lands(.Get, "/api/account") == "/api/Account "
+    assert lands(.Get, "/api/health//") == "404"
+    assert lands(.Get, "//api/health") == "404"
+    assert lands(.Get, "/api//health") == "404"
+}
+
+test "dot segments are removed and escapes decoded before matching" {
+    for path in ["/./api/health", "/api/./health", "/api/x/../health", "/../api/health", "/api/%2E%2E/api/health", "/api/health/.", "/api/health/%2e", "/api/health/./", "/api/%68ealth", "/%61pi/health", "/api/%48ealth"] {
+        assert lands(.Get, path) == "/api/health "
+    }
+    assert lands(.Get, "/api/health/..") == "404"
+    // An encoded slash is refused, and an escape is decoded only once.
+    for path in ["/api%2Fhealth", "/api%2fhealth", "/api/health%2F", "/api/..%2fhealth", "/api/%2561ccount", "/api/%252561ccount"] {
+        assert lands(.Get, path) == "404"
+    }
+}
+
+test "what the original refuses is refused" {
+    for path in ["/api/health%20", "/api/health%00", "/api/%zz", "/api/health%", "/api/health%4", "/api/health%23", "/api/health#f", "/api\\health", "/api/health;x", "/api/h%C3%A9alth", "/api/h\u{e9}alth", "api/health", ""] {
+        assert lands(.Get, path) == "404"
+    }
+}
+
+test "only the declared method lands" {
+    assert lands(.Head, "/api/health") == "404"
+    assert lands(.Options, "/api/health") == "404"
+    assert lands(.Post, "/api/health") == "404"
+    assert lands(.Post, "/API/Item/New/") == "/api/item/new "
+}
+
+test "a parameter arrives exactly as sent" {
+    assert lands(.Get, "/API/OPDS/AbC123xyZ/Libraries/") == "/api/opds/{apiKey}/libraries AbC123xyZ"
+    assert lands(.Get, "/api/opds/%41bc/libraries") == "/api/opds/{apiKey}/libraries %41bc"
+    assert lands(.Get, "/api/opds/a%2Fb/libraries") == "404"
+    assert lands(.Get, "/api/opds//libraries") == "404"
+    assert lands(.Get, "/api/opds/%2e%2e/libraries") == "404"
+    assert lands(.Get, "/api/item/A%20b") == "/api/item/{id} A%20b"
+}
+
+test "a literal segment wins over a parameter" {
+    assert lands(.Get, "/api/item/ALL") == "/api/item/all "
+    assert lands(.Get, "/api/item/allx") == "/api/item/{id} allx"
+    // Among the routes of the method that was asked.
+    assert lands(.Get, "/api/item/new") == "/api/item/{id} new"
+}
+
+priv fn starts(table: Vec<Route>) -> bool {
+    let b = http.RouterBuilder.new()
+    let .Ok(_) = try add_routes(table.view_of(), mut b) else { return false }
+    let .Ok(_) = try b.compile() else { return false }
+    true
+}
+
+test "start-up fails on two routes no request could tell apart" {
+    assert starts(path_table())
+    assert starts(route_table())
+    assert !starts([route(.Get, "/api/users", .Admin, .Health), route(.Get, "/api/Users", .Anyone, .Health)])
+    assert !starts([route(.Get, "/api/users", .Admin, .Health), route(.Get, "/api/users/", .Anyone, .Health)])
+    assert !starts([route(.Get, "/api/u/{id}", .Admin, .Health), route(.Get, "/api/U/{name}", .Anyone, .Health)])
+    assert starts([route(.Get, "/api/users", .Admin, .Health), route(.Post, "/api/Users", .Anyone, .Health)])
+}

@@ -11,6 +11,8 @@ priv fn test_table() -> Vec<Route> {
         route(.Get, "/admin", .Admin, .Health),
         route(.Get, "/writer", .NotReadOnly, .Health),
         route(.Get, "/admin-writer", .AdminNotReadOnly, .Health),
+        route(.Get, "/api/something", .Admin, .Health),
+        route(.Get, "/api/item/{id}", .Admin, .Health),
     ]
 }
 
@@ -161,5 +163,69 @@ test "a database that cannot answer is a 500, not a sign-out" {
             sql.exec_script("DROP TABLE AspNetUserRoles")?
             assert get("/signed-in", token).status == 500
         }
+    }
+}
+
+test "a rule holds for every spelling of its route" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+            let plain_roles: Vec<str> = ["Login"]
+            let admin_roles: Vec<str> = ["Admin"]
+            let plain = token_for(add_user("plain", plain_roles)?, "plain", plain_roles)?
+            let admin = token_for(add_user("admin", admin_roles)?, "admin", admin_roles)?
+            for path in ["/api/something", "/API/Something", "/api/something/", "/api/%73omething", "/api/./something", "/api/x/../SOMETHING", "/api/%2e/something", "/api/x/%2E%2E/something", "/api/item/AbC", "/API/Item/AbC/"] {
+                assert get(path, "").status == 401
+                assert get(path, plain).status == 403
+                assert get(path, admin).status == 200
+            }
+            for path in ["/api/something//", "//api/something", "/api/item//", "/api/item/a/b"] {
+                assert get(path, "").status == 404
+                assert get(path, admin).status == 404
+            }
+            assert http.call_exchange(http.TestReq.head("/api/something").bearer(admin)).status == 404
+            // The library refuses an encoded slash itself, whoever asks.
+            for path in ["/api%2Fsomething", "/api/item/a%2Fb"] {
+                assert get(path, "").status == 400
+                assert get(path, admin).status == 400
+            }
+        }
+    }
+}
+
+test "a database failure is logged by declared route, with nothing the caller sent" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("routes")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        kavita.db.prepare(dir)?
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), kavita.Api(settings(), test_table()) } {
+            let roles: Vec<str> = ["Admin"]
+            let token = token_for(add_user("admin", roles)?, "admin", roles)?
+            assert get("/api/item/1", token).status == 200
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == ""
+            sql.exec_script("DROP TABLE AspNetUserRoles")?
+            assert get("/API/Item/SecretValue/?note=hidden", token).status == 500
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "GET /api/item/{id}: database Error.NotFound\n"
+        }
+    }
+}
+
+/// Registers no route, as routes are matched after the library's router.
+priv layer Unrouted: http.Exchange {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.text(200, "${req.body_bytes().len()}"))
+    }
+}
+
+test "a request the library's router does not know still arrives with its body" {
+    provide { Unrouted } {
+        let res = http.call_exchange(http.TestReq.post("/API/Anything/").body_text("12345"))
+        assert res.body_text()? == "5"
     }
 }
