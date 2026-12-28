@@ -1,0 +1,480 @@
+[
+ {
+  "name": "no admin yet",
+  "method": "GET",
+  "path": "/api/admin/exists"
+ },
+ {
+  "name": "register: empty",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: null",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "null",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: not json",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "hello",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: cut short",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: array",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "[]",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: string",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "\"x\"",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: number",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "5",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: empty object",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: null name",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":null,\"password\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: number as name",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":5,\"password\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: object as name",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":{},\"password\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: number as password",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"bob\",\"password\":123456789}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: number as email",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"bob\",\"password\":\"Passw0rd!\",\"email\":1}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: too deep",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: trailing comma",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"b c\",\"password\":\"Passw0rd!\",}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: comment",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{/*a*/\"username\":\"b c\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: text after",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"b c\",\"password\":\"Passw0rd!\"}x",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: blank",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "   ",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: blank password",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"bob\", \"password\": \"      \"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: empty password",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"bob\", \"password\": \"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: short password",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"b c\", \"password\": \"123\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bad name",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"b c\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: cased names",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"USERNAME\":\"b c\",\"PassWord\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: name with newline",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"bob\\n\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: open brace",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: no colon",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\" 1}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: no value",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: leading zero",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":01}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bare minus",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":-}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: no fraction",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":1.}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: no exponent",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":1e}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bad literal",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":tru}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bad escape",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":\"\\q\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bad unicode escape",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":\"\\u12\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: open string",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":\"x",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: raw newline",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":\"\n\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: bare key",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{a:1}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: no comma",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":1 \"b\":2}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: comma in array",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":[1,]}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: wrong closer",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"a\":[1}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: closer alone",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: lone surrogate",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"\\ud800\",\"password\":\"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: junk in value",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"a\" \"x\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: error in name value",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":hello}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: error in nested",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\":\"a\",\"x\":{\"y\":[1,}}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: text/plain",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "text/plain"
+  }
+ },
+ {
+  "name": "register: application/x-www-form-urlencoded",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/x-www-form-urlencoded"
+  }
+ },
+ {
+  "name": "register: application/json; charset=latin1",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/json; charset=latin1"
+  }
+ },
+ {
+  "name": "register: admin",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"Admin.X\", \"password\": \"Passw0rd!\", \"email\": \"\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "admin exists",
+  "method": "GET",
+  "path": "/api/admin/exists"
+ },
+ {
+  "name": "register: again",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"other\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: again, bad name",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{\"username\": \"b c\", \"password\": \"Passw0rd!\"}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "register: again, empty",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": "{}",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ }
+]

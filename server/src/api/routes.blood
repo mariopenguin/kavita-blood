@@ -19,6 +19,18 @@ pub enum Access {
 @derive(Copy)
 pub enum Action {
     Health,
+    AdminExists,
+    Register,
+}
+
+/// Why a handler could not answer, apart from the database: fit for the log, and holding
+/// nothing the caller sent.
+pub struct Failed {
+    pub what: str,
+}
+
+priv fn failed(what: str) -> Failed {
+    Failed { what: what.clone() }
 }
 
 pub struct Route {
@@ -40,6 +52,8 @@ priv fn route(method: http.Method, path: str, access: Access, action: Action) ->
 pub fn route_table() -> Vec<Route> {
     [
         route(.Get, "/api/health", .Anyone, .Health),
+        route(.Get, "/api/admin/exists", .Anyone, .AdminExists),
+        route(.Post, "/api/account/register", .Anyone, .Register),
     ]
 }
 
@@ -58,7 +72,7 @@ pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteC
 }
 
 /// The answer to a request: the route's rule first, and its action only if the rule holds.
-pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } {
+pub fn respond(table: [Route], req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess } {
     // The original answers a wrong method like an unknown path, with an empty `404`.
     let .Some(found) = find_route(table, req.method(), req.path()) else { return http.Response.empty(404) }
     let at = found.at
@@ -95,7 +109,7 @@ priv fn refused(move res: http.Response) -> http.Response {
     res.with_header(REFUSED, "1")
 }
 
-priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Stdio, KeyAccess } fails { sql.Error } {
+priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, KeyAccess } fails { sql.Error } {
     // An open route still learns who is asking, and neither a bad credential nor a failure to
     // look one up closes it.
     if access is .Anyone {
@@ -105,7 +119,7 @@ priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http
                 .None
             },
         }
-        return run(action, caller, params, req)
+        return run(action, caller, params, req, token_key, name)?
     }
 
     let caller = match move authenticate(req, token_key, name)? {
@@ -123,16 +137,26 @@ priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http
     }
     if admin_only && !caller.is_admin() { return refused(forbidden()) }
     if writes && caller.is_read_only() { return read_only_refusal(caller.user_id)? }
-    run(action, .Some(move caller), params, req)
+    run(action, .Some(move caller), params, req, token_key, name)?
 }
 
 /// `caller` is `.None` only on an `Anyone` route. `params` are the path's parameters in order,
 /// and `req.param` does not see them. They are still percent-encoded as they were sent, so a
-/// handler that takes free text from one must percent-decode it first. A handler that needs
-/// services or can fail adds them to this signature, and to `respond`'s.
-priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, _req: http.Request) -> http.Response {
-    match action {
-        .Health => text(200, "Ok"),
+/// handler that takes free text from one must percent-decode it first. Handlers live in files of
+/// their own; one that needs a service adds it here and to `respond`.
+priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { sql.Error } {
+    try {
+        match action {
+            .Health => text(200, "Ok"),
+            .AdminExists => admin_exists_answer()?,
+            .Register => register_answer(req, token_key)?,
+        }
+    } catch {
+        Failed { what } => {
+            std.sys.Stdio.eprintln("$name: $what")
+            http.Response.empty(500)
+        },
+        e => fail e,
     }
 }
 

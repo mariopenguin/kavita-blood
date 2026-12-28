@@ -1,0 +1,22 @@
+/// The answer that signs a client in: the user with a fresh pair of tokens.
+namespace kavita.api
+
+pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let session = kavita.auth.Session {
+        user_id: user.id,
+        username: user.user_name.clone(),
+        stamp: user.security_stamp.clone() ?? "",
+        roles: kavita.db.roles_of(user.id)?,
+    }
+    let token = kavita.auth.issue(session, token_key, unix_now()) catch {
+        _ => fail failed("the token key cannot sign"),
+    }
+    let refresh_token = kavita.auth.new_refresh_token() catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    let dto = user_dto(user, .Some(Tokens { token, refresh_token }), form) catch {
+        std.json.Bad => fail failed("damaged preferences"),
+        e => fail e,
+    }
+    ok_json(dto)
+}

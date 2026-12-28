@@ -109,8 +109,9 @@ priv fn object_fields(src: [u8], dto: str, names: [str]) -> Vec<Option<str>> fai
                 let name_at = property_start(src, item)?
                 let name_end = string_end(src, name_at)?
                 let name = text_of(src, name_at, name_end) ?? ""
+                let colon = colon_end(src, name_end)?
                 path = "$$.$name"
-                let start = value_start(src, name_end)?
+                let start = value_start(src, colon)?
                 let wanted: Option<u64> = .None
                 for i in 0..names.len() {
                     if names[i].eq_ignore_ascii_case(name) { wanted = .Some(i) }
