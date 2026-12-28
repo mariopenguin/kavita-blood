@@ -85,3 +85,7 @@ Lint on 98d2554: 3 known findings in native, 1 unwired_export (user_by_email, wa
 Ruling: the development branch already holds sign-in steps next to Tasks 1-3, so main cannot take one without the other by fast-forward. Steps 4.1-4.5 are reviewed on their own now (4.5b); main then moves to the newest commit whose whole content is reviewed. From here on, review every four or five steps — costs a few more small reviews if wrong.
 Task 1: complete (commits 5021d6c..6fdffbe, scoped re-review 4 approved). Deferred minors, for the final review of the phase:
 - a kill while a backup is being copied leaves an unchecked copy under a normal backup name, which pruning counts; such copies can add up. Fix for both: copy under a temporary name, rename once accepted, clear leftovers under the lock.
+Task 4: review of 4.1-4.5 (1e5fb05..d84c355): needs fixes, no Critical, 2 Important (Unicode blanks, NULL preference columns), 7 Minor. Fix round 1/5: task-4-fixes-1.md, steps 4.5c and 4.5d, fresh agent in worktree task-4-fixes while 4.6-4.8 go on.
+Ruling: the four differences listed there under "Rulings" stay — no client of Kavita depends on them — costs small text changes if wrong.
+Note: first-user.sh checks nothing in an ordinary test run; Task 8 must run it.
+Plan for main: the fix branch starts from fe59f7a plus notes and holds no unreviewed sign-in code, so main can move to its last own commit once re-reviewed.
