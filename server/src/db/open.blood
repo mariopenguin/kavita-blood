@@ -1,0 +1,109 @@
+/// Makes `<dir>/kavita.db`, or checks and copies the one that is there.
+namespace kavita.db
+
+priv const DB_FILE: str = "kavita.db"
+
+/// The migration a v0.9.2 database ends with. Any other one means another schema.
+priv const LAST_MIGRATION: str = "20261206132230_LibraryScanOutcome"
+
+pub enum DbRefused {
+    /// `found` is the last migration of the file, empty when it records none.
+    WrongVersion { found: str },
+    Damaged,
+    Io,
+}
+
+/// Leaves `<dir>/kavita.db` ready to serve from. A file that is already there is never written:
+/// it is judged through a copy, which stays in `<dir>/backups/` if it is accepted.
+pub fn prepare(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused } {
+    try {
+        let backups = std.path.join(dir, "backups")
+        std.sys.Fs.make_dir_all(backups)?
+        let db = std.path.join(dir, DB_FILE)
+        if std.sys.Fs.exists(db)? {
+            back_up(db, backups)?
+        } else {
+            // SQLite would replay a leftover log into whatever takes the old file's name.
+            if std.sys.Fs.exists("$db-wal")? || std.sys.Fs.exists("$db-journal")? { fail DbRefused.Damaged }
+            create(dir, db)?
+        }
+    } catch {
+        std.sys.IoError { .. } => fail DbRefused.Io,
+        e => fail e,
+    }
+}
+
+priv fn back_up(db: str, backups: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused, std.sys.IoError } {
+    let copy = unused_name(backups)?
+    errdefer discard(copy)
+    // The log and journal hold what a killed server had not yet folded into the file.
+    for suffix in ["", "-wal", "-journal"] {
+        if std.sys.Fs.exists("$db$suffix")? {
+            let _ = std.sys.Fs.copy_file("$db$suffix", "$copy$suffix")?
+        }
+    }
+    check(copy)?
+}
+
+priv fn unused_name(backups: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d_%H%M%S")
+    loop (n: u64 = 1) {
+        let name = if n == 1 { "kavita_$now.db" } else { "kavita_${now}_$n.db" }
+        let path = std.path.join(backups, name)
+        if !std.sys.Fs.exists(path)? { break path }
+        continue(n.saturating_add(1))
+    }
+}
+
+/// Removes a database and its side files, as far as they exist.
+priv fn discard(db: str) needs { std.sys.Fs } {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        // Most are not there, and after another failure it is that one worth reporting.
+        std.sys.Fs.remove("$db$suffix") ?? ()
+    }
+}
+
+priv fn check(db: str) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused } {
+    let (integrity, last) = try { inspect(db)? } catch {
+        sql.Error.Busy | sql.Error.Connection | sql.Error.Timeout => fail DbRefused.Io,
+        _ => fail DbRefused.Damaged,
+    }
+    if integrity != "ok" { fail DbRefused.Damaged }
+    if last != LAST_MIGRATION { fail DbRefused.WrongVersion { found: last } }
+}
+
+/// The verdict of SQLite's own check, and the last migration, empty when none is recorded.
+priv fn inspect(db: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(db, .{}) } {
+        let integrity = sql"PRAGMA integrity_check".scalar<str>()?
+        let history = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsHistory'".scalar<i64>()?
+        let last = if history == 0 {
+            ""
+        } else {
+            sql"SELECT max(MigrationId) FROM __EFMigrationsHistory".scalar_opt<str>()? ?? ""
+        }
+        (integrity, last)
+    }
+}
+
+/// Builds the database under another name, so that an interrupted start leaves no `kavita.db`
+/// that would be refused for ever after.
+priv fn create(dir: str, db: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused, std.sys.IoError } {
+    let fresh = "$db.new"
+    discard(fresh)
+    errdefer discard(fresh)
+    try { build(dir, fresh)? } catch { _ => fail DbRefused.Io }
+    std.sys.Fs.rename(fresh, db)?
+}
+
+priv fn build(dir: str, fresh: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error, std.sys.IoError, std.os.Errno, kavita.SettingsRefused } {
+    let settings = kavita.load_settings(dir)?
+    // Kavita stores its folders as absolute paths.
+    let root = std.sys.Fs.resolve(dir)?
+    provide { sql.sqlite.Open(fresh, .{}) } {
+        sql.exec_script("BEGIN;\n$SCHEMA_SQL\nCOMMIT;")?
+        sql.tx_write(|mut tx: sql.Tx| -> () {
+            provide { sql.InTx(tx.id()) } { seed(root, settings)? }
+        })?
+    }
+}

@@ -1,0 +1,183 @@
+/// The rows a new database starts with, as Kavita's `Seed.cs` writes them.
+namespace kavita.db
+
+priv const KAVITA_VERSION: str = "0.9.2.0"
+
+/// Name and normalized name, in the order that gives Kavita's ids.
+priv const ROLES: [(str, str); 9] = [
+    ("Admin", "ADMIN"),
+    ("Pleb", "PLEB"),
+    ("Download", "DOWNLOAD"),
+    ("Change Password", "CHANGE PASSWORD"),
+    ("Bookmark", "BOOKMARK"),
+    ("Change Restriction", "CHANGE RESTRICTION"),
+    ("Login", "LOGIN"),
+    ("Read Only", "READ ONLY"),
+    ("Promote", "PROMOTE"),]
+
+/// Name, normalized name, file, family, style and weight, in the order that gives Kavita's ids.
+priv const FONTS: [(str, str, str, str, str, str); 28] = [
+    ("Default", "default", "", "Default", "normal", "400"),
+    ("Merriweather", "merriweather", "Merriweather-Regular.woff2", "Merriweather", "normal", "400"),
+    ("Merriweather Italic", "merriweatheritalic", "Merriweather-Italic.woff2", "Merriweather", "italic", "400"),
+    ("Merriweather Bold", "merriweatherbold", "Merriweather-Bold.woff2", "Merriweather", "normal", "700"),
+    ("Merriweather BoldItalic", "merriweatherbolditalic", "Merriweather-BoldItalic.woff2", "Merriweather", "italic", "700"),
+    ("EB Garamond", "ebgaramond", "EBGaramond-VariableFont_wght.woff2", "EB Garamond", "normal", "400 800"),
+    ("EB Garamond Italic VariableFont", "ebgaramonditalicvariablefont", "EBGaramond-Italic-VariableFont_wght.woff2", "EB Garamond", "italic", "400 800"),
+    ("Fira Sans", "firasans", "FiraSans-Regular.woff2", "Fira Sans", "normal", "400"),
+    ("Fira Sans Italic", "firasansitalic", "FiraSans-Italic.woff2", "Fira Sans", "italic", "400"),
+    ("Fira Sans Bold", "firasansbold", "FiraSans-Bold.woff2", "Fira Sans", "normal", "700"),
+    ("Fira Sans BoldItalic", "firasansbolditalic", "FiraSans-BoldItalic.woff2", "Fira Sans", "italic", "700"),
+    ("Lato", "lato", "Lato-Regular.woff2", "Lato", "normal", "400"),
+    ("Lato Italic", "latoitalic", "Lato-Italic.woff2", "Lato", "italic", "400"),
+    ("Lato Bold", "latobold", "Lato-Bold.woff2", "Lato", "normal", "700"),
+    ("Lato BoldItalic", "latobolditalic", "Lato-BoldItalic.woff2", "Lato", "italic", "700"),
+    ("Libre Baskerville", "librebaskerville", "LibreBaskerville-Regular.woff2", "Libre Baskerville", "normal", "400"),
+    ("Libre Baskerville Italic", "librebaskervilleitalic", "LibreBaskerville-Italic.woff2", "Libre Baskerville", "italic", "400"),
+    ("Libre Baskerville Bold", "librebaskervillebold", "LibreBaskerville-Bold.woff2", "Libre Baskerville", "normal", "700"),
+    ("Nanum Gothic", "nanumgothic", "NanumGothic-Regular.woff2", "Nanum Gothic", "normal", "400"),
+    ("Nanum Gothic Bold", "nanumgothicbold", "NanumGothic-Bold.woff2", "Nanum Gothic", "normal", "700"),
+    ("Nanum Gothic ExtraBold", "nanumgothicextrabold", "NanumGothic-ExtraBold.woff2", "Nanum Gothic", "normal", "800"),
+    ("Open Dyslexic", "opendyslexic", "OpenDyslexic-Regular.woff2", "Open Dyslexic", "normal", "400"),
+    ("Open Dyslexic Italic", "opendyslexicitalic", "OpenDyslexic-Italic.woff2", "Open Dyslexic", "italic", "400"),
+    ("Open Dyslexic Bold", "opendyslexicbold", "OpenDyslexic-Bold.woff2", "Open Dyslexic", "normal", "700"),
+    ("Open Dyslexic BoldItalic", "opendyslexicbolditalic", "OpenDyslexic-BoldItalic.woff2", "Open Dyslexic", "italic", "700"),
+    ("RocknRoll One", "rocknrollone", "RocknRollOne-Regular.woff2", "RocknRoll One", "normal", "400"),
+    ("Fast Font Serif", "fastfontserif", "Fast_Serif.woff2", "Fast Font Serif", "normal", "400"),
+    ("Fast Font Sans", "fastfontsans", "Fast_Sans.woff2", "Fast Font Sans", "normal", "400"),
+]
+
+priv const OIDC_DEFAULTS: str = r#"{"Authority":"","ClientId":"kavita","Secret":"","ProvisionAccounts":false,"RequireVerifiedEmail":true,"SyncUserSettings":false,"RolesPrefix":"","RolesClaim":"http://schemas.microsoft.com/ws/2008/06/identity/claims/role","CustomScopes":[],"DefaultRoles":[],"DefaultLibraries":[],"DefaultAgeRestriction":0,"DefaultIncludeUnknowns":false,"Enabled":false,"AutoLogin":false,"DisablePasswordAuthentication":false,"ProviderName":"OpenID Connect"}"#
+
+priv const KOBO_DEFAULTS: str = r#"{"ImageSteps":{"Quality":80,"AllowUpscale":false,"BlackLevel":true,"AutoContrast":true,"Gamma":null,"CropMargins":2,"Spreads":0},"DisableImageProcessing":false}"#
+
+/// `root` is the absolute config folder.
+priv fn seed(root: str, settings: kavita.Settings) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let now = std.sys.Clock.wall()
+    seed_roles()?
+    seed_settings(root, settings, now)?
+    seed_theme(now)?
+    seed_fonts(now)?
+    seed_metadata_settings()?
+    let ran = stamp(now)
+    let _ = sql"UPDATE ManualMigrationHistory SET RanAt = $ran".exec()?
+}
+
+priv fn seed_roles() needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    for (name, normalized) in ROLES {
+        let concurrency = new_guid()?
+        let _ = sql"INSERT INTO AspNetRoles (Name, NormalizedName, ConcurrencyStamp) VALUES ($name, $normalized, $concurrency)".exec()?
+    }
+}
+
+/// Keyed by Kavita's `ServerSettingKey`. Kavita Plus and OIDC are not served here, but
+/// Kavita expects their rows.
+priv fn seed_settings(root: str, settings: kavita.Settings, now: std.time.Timestamp) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let cache = std.path.join(root, "cache")
+    let backups = std.path.join(root, "backups")
+    let bookmarks = std.path.join(root, "bookmarks")
+    let port = "${settings.port}"
+    let cache_mb = "${settings.cache_mb}"
+    let install_id = hex(std.sys.Random.bytes(4)?.view_of())
+    // .NET's invariant culture form, which is what Kavita parses back.
+    let installed = std.time.format_civil(std.time.utc(now), "%m/%d/%Y %H:%M:%S")
+    put_setting(0, "daily")?
+    put_setting(1, cache)?
+    put_setting(2, "daily")?
+    put_setting(3, "Debug")?
+    put_setting(4, port)?
+    put_setting(5, backups)?
+    put_setting(6, "true")?
+    put_setting(7, "true")?
+    put_setting(9, "/")?
+    put_setting(10, install_id)?
+    put_setting(11, KAVITA_VERSION)?
+    put_setting(12, bookmarks)?
+    put_setting(16, "30")?
+    put_setting(17, "true")?
+    put_setting(18, "30")?
+    put_setting(20, "")?
+    put_setting(21, settings.ip_addresses)?
+    put_setting(22, "PNG")?
+    put_setting(23, "")?
+    put_setting(24, cache_mb)?
+    put_setting(25, "30")?
+    put_setting(26, "7")?
+    put_setting(27, "1")?
+    put_setting(28, "")?
+    put_setting(29, "")?
+    put_setting(30, "")?
+    put_setting(31, "")?
+    put_setting(32, "")?
+    put_setting(33, "")?
+    put_setting(34, "true")?
+    put_setting(35, "26214400")?
+    put_setting(36, "false")?
+    put_setting(37, "daily")?
+    put_setting(38, installed)?
+    put_setting(39, KAVITA_VERSION)?
+    put_setting(40, OIDC_DEFAULTS)?
+    put_setting(41, "Default")?
+    put_setting(42, "0")?
+    put_setting(43, "0 4 * * *")?
+    put_setting(44, "true")?
+    put_setting(45, "true")?
+    put_setting(46, "0 5 * * *")?
+    put_setting(47, KOBO_DEFAULTS)?
+}
+
+priv fn put_setting(key: i64, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO ServerSetting (Key, RowVersion, Value) VALUES ($key, 0, $value)".exec()?
+}
+
+priv fn seed_theme(now: std.time.Timestamp) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let local = local_stamp(now)
+    let utc = stamp(now)
+    let _ = sql"""
+        INSERT INTO SiteTheme (Name, NormalizedName, FileName, IsDefault, Provider, Description, Created, LastModified, CreatedUtc, LastModifiedUtc)
+        VALUES ('Dark', 'dark', 'dark.scss', 1, 1, 'Default theme shipped with Kavita', $local, $local, $utc, $utc)
+        """.exec()?
+}
+
+priv fn seed_fonts(now: std.time.Timestamp) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let local = local_stamp(now)
+    let utc = stamp(now)
+    for (name, normalized, file, family, style, weight) in FONTS {
+        let _ = sql"""
+            INSERT INTO EpubFont (Name, NormalizedName, FileName, Provider, Family, Style, Weight, Created, LastModified, CreatedUtc, LastModifiedUtc)
+            VALUES ($name, $normalized, $file, 1, $family, $style, $weight, $local, $local, $utc, $utc)
+            """.exec()?
+    }
+}
+
+priv fn seed_metadata_settings() needs { sql.Db } fails { sql.Error } {
+    let empty = "{}"
+    let writer_cover_character = "[3,8,11]"
+    let _ = sql"""
+        INSERT INTO MetadataSettings (
+            Enabled, EnableSummary, EnablePublicationStatus, EnableRelationships, EnablePeople, EnableStartDate,
+            EnableLocalizedName, EnableGenres, EnableTags, FirstLastPeopleNaming, PersonRoles, EnableCoverImage,
+            EnableChapterCoverImage, EnableChapterPublisher, EnableChapterReleaseDate, EnableChapterSummary,
+            EnableChapterTitle, EnableExtendedMetadataProcessing, EnableName, EnableVolumeCoverImage,
+            GlobalLocalizedNameLanguages, GlobalNameLanguages, LibraryLanguageTitleOverrides, EnableAgeRating,
+            ExternalAgeRatingMappings)
+        VALUES (1, 1, 1, 1, 1, 1, 0, 1, 0, 1, $writer_cover_character, 1, 0, 1, 1, 1, 0, 1, 0, 0, 'ja-Latn', 'en', $empty, 0, $empty)
+        """.exec()?
+}
+
+/// A version 4 GUID in the form ASP.NET Identity writes.
+priv fn new_guid() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(16)?
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    let all = hex(bytes.view_of())
+    "${all[0..8]}-${all[8..12]}-${all[12..16]}-${all[16..20]}-${all[20..32]}"
+}
+
+priv fn hex(bytes: [u8]) -> str {
+    let out = ""
+    for byte in bytes {
+        out.push(std.text.fmt_hex_u64(byte.to_u64(), 2))
+    }
+    out
+}

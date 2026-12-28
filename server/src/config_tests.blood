@@ -1,0 +1,108 @@
+namespace kavita
+
+/// Long enough to sign an HS512 token, which takes 64 bytes.
+priv const OWN_KEY: str = "0123456789012345678901234567890123456789012345678901234567890123"
+
+priv const DEFAULT_KEY: str = "super secret unguessable key that is longer because we require it"
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+test "a missing file is created with the original's defaults and a new key" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let made = load_settings(dir)?
+        assert made.port == 5000
+        assert made.ip_addresses == ""
+        assert made.base_url == "/"
+        assert made.cache_mb == 75
+        // 256 bytes are 344 base64 characters, less the slashes.
+        assert made.token_key.len() > 300 && made.token_key.len() <= 344
+        assert !made.token_key.contains("/")
+        let written = read_file(std.path.join(dir, "appsettings.json"))?
+        assert written.contains("\"Port\": 5000")
+        assert written.contains(made.token_key)
+        assert load_settings(dir)?.token_key == made.token_key
+    }
+}
+
+test "the default key is replaced and unknown keys survive" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(dir, "appsettings.json")
+        std.sys.write_text(path, "{\"Extra\":{\"a\":[1,2.50,null]},\"TokenKey\":\"$DEFAULT_KEY\",\"Port\":5099,\"Mine\":\"x\"}")?
+        let got = load_settings(dir)?
+        assert !got.token_key.starts_with("super secret unguessable key")
+        assert got.port == 5099
+        let written = std.json.decode_value_bytes(std.bytes.of_str(read_file(path)?), 16)?
+        assert written.encode() == "{\"Extra\":{\"a\":[1,2.50,null]},\"TokenKey\":\"${got.token_key}\",\"Port\":5099,\"Mine\":\"x\"}"
+    }
+}
+
+test "a set key is kept and the file is left alone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(dir, "appsettings.json")
+        let original = "{\"TokenKey\":\"$OWN_KEY\",\"Port\":6000,\"IpAddresses\":\"127.0.0.1\",\"BaseUrl\":\"books\",\"Cache\":128}"
+        std.sys.write_text(path, original)?
+        let got = load_settings(dir)?
+        assert got.token_key == OWN_KEY
+        assert got.port == 6000
+        assert got.ip_addresses == "127.0.0.1"
+        assert got.base_url == "/books/"
+        assert got.cache_mb == 128
+        assert read_file(path)? == original
+    }
+}
+
+test "a key is added where there is none and bad values fall back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.write_text(std.path.join(dir, "appsettings.json"), "{\"Port\":70000,\"Cache\":0,\"BaseUrl\":5}")?
+        let got = load_settings(dir)?
+        assert got.token_key.len() > 300
+        assert got.port == 5000
+        assert got.cache_mb == 75
+        assert got.base_url == "/"
+        assert load_settings(dir)?.token_key == got.token_key
+    }
+}
+
+test "a file that is not a JSON object is refused and not rewritten" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(dir, "appsettings.json")
+        for bad in ["{\"TokenKey\":", "[1]", ""] {
+            std.sys.write_text(path, bad)?
+            let got = try load_settings(dir)
+            assert got is .Err(SettingsRefused.Invalid)
+            assert read_file(path)? == bad
+        }
+    }
+}
+
+test "a chosen key too short to sign with is refused and kept" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("cfg")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(dir, "appsettings.json")
+        // 63 bytes, one short.
+        let original = "{\"TokenKey\":\"${OWN_KEY[1..]}\",\"Port\":6000}"
+        std.sys.write_text(path, original)?
+        let got = try load_settings(dir)
+        assert got is .Err(SettingsRefused.ShortKey)
+        assert read_file(path)? == original
+    }
+}

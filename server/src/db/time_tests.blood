@@ -1,0 +1,37 @@
+namespace kavita.db
+
+priv fn at(text: str) -> str fails { std.Malformed } {
+    stamp(std.time.parse_rfc3339(text)?)
+}
+
+test "a whole second has no fraction" {
+    assert at("2026-12-28T15:58:07Z")? == "2026-12-28 15:58:07"
+}
+
+test "a seven digit fraction is kept and finer digits are dropped" {
+    assert at("2026-12-28T15:58:07.8114954Z")? == "2026-12-28 15:58:07.8114954"
+    assert at("2026-12-28T15:58:07.811495499Z")? == "2026-12-28 15:58:07.8114954"
+}
+
+test "trailing zeros of the fraction are removed" {
+    assert at("2026-12-28T15:58:07.890376000Z")? == "2026-12-28 15:58:07.890376"
+    assert at("2026-01-02T03:04:05.100Z")? == "2026-01-02 03:04:05.1"
+    assert at("2026-12-28T15:58:07.000000099Z")? == "2026-12-28 15:58:07"
+    assert at("2026-12-28T00:00:00.0000001Z")? == "2026-12-28 00:00:00.0000001"
+}
+
+test "the JSON form has a T and no zone" {
+    assert iso("2026-12-28 15:58:07.8114954") == "2026-12-28T15:58:07.8114954"
+    assert iso("2026-12-28 15:58:07") == "2026-12-28T15:58:07"
+}
+
+test "never is year 1" {
+    assert NEVER == "0001-01-01 00:00:00"
+    assert iso(NEVER) == "0001-01-01T00:00:00"
+}
+
+test "a local column takes the local offset" {
+    provide { std.sys.Clock.Fixed } {
+        assert local_stamp(std.time.parse_rfc3339("2026-12-28T15:58:07.5Z")?) == "2026-12-28 15:58:07.5"
+    }
+}

@@ -1,0 +1,159 @@
+/// `appsettings.json`, the settings Kavita keeps outside its database.
+namespace kavita
+
+priv const DEFAULT_PORT: u16 = 5000
+priv const DEFAULT_CACHE_MB: i64 = 75
+
+priv const SETTINGS_FILE: str = "appsettings.json"
+
+/// The key Kavita ships with. Whoever keeps it lets anyone sign their own tokens.
+priv const SHIPPED_KEY_PREFIX: str = "super secret unguessable key"
+
+/// HS512 signs with a key of at least 512 bits.
+priv const MIN_KEY_BYTES: u64 = 64
+
+/// Far deeper than any settings file; it only bounds the reader's recursion.
+priv const MAX_DEPTH: u64 = 64
+
+pub struct Settings {
+    pub token_key: str,
+    pub port: u16,
+    pub ip_addresses: str,
+    pub base_url: str,
+    pub cache_mb: i64,
+}
+
+@derive(Copy)
+pub enum SettingsRefused {
+    /// The file or folder cannot be read or written, or there is no randomness for a key.
+    Io,
+    /// The file is not a JSON object. It is left as it is, so nothing in it is lost.
+    Invalid,
+    /// The chosen `TokenKey` is shorter than HS512 takes. It is the owner's to change.
+    ShortKey,
+}
+
+/// Reads `<dir>/appsettings.json`, first creating it or giving it a key if needed.
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs, std.sys.Random } fails { SettingsRefused } {
+    let path = std.path.join(dir, SETTINGS_FILE)
+    let found = read_object(dir, path)?
+    let key = found.get_view("TokenKey")
+    let keep = match key {
+        .Some(value) => usable_key(value),
+        .None => false,
+    }
+    if keep {
+        let settings = settings_of(found)
+        if settings.token_key.len() < MIN_KEY_BYTES { fail SettingsRefused.ShortKey }
+        return settings
+    }
+    let updated = with_key(found, new_token_key()?)
+    write_object(path, updated)?
+    settings_of(updated)
+}
+
+priv fn usable_key(value: std.json.Value) -> bool {
+    match value.as_str() {
+        .Some(text) => !text.is_empty() && !text.starts_with(SHIPPED_KEY_PREFIX),
+        .None => false,
+    }
+}
+
+/// The file's object, or the one Kavita ships when there is no file yet.
+priv fn read_object(dir: str, path: str) -> std.json.Value needs { std.sys.Fs } fails { SettingsRefused } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        if !std.sys.Fs.exists(path)? { return shipped() }
+        let value = std.json.decode_value_bytes(std.sys.Fs.read(path)?, MAX_DEPTH)?
+        if !value.is_object() { fail SettingsRefused.Invalid }
+        value
+    } catch {
+        std.sys.IoError { .. } => fail SettingsRefused.Io,
+        std.json.Bad { .. } => fail SettingsRefused.Invalid,
+        e => fail e,
+    }
+}
+
+priv fn shipped() -> std.json.Value {
+    let object = std.json.object()
+    object.push("TokenKey", std.json.Value.Str { value: "" })
+    object.push("Port", std.json.Value.from_u64(DEFAULT_PORT.to_u64()))
+    object.push("IpAddresses", std.json.Value.Str { value: "" })
+    object.push("BaseUrl", std.json.Value.Str { value: "/" })
+    object.push("Cache", std.json.Value.from_i64(DEFAULT_CACHE_MB))
+    object.push("KepubifyPath", std.json.Value.Str { value: "" })
+    object.finish()
+}
+
+/// Kavita drops the slashes so that the key can sit in a URL.
+priv fn new_token_key() -> str needs { std.sys.Random } fails { SettingsRefused } {
+    let bytes = try { std.sys.Random.bytes(256)? } catch { _ => fail SettingsRefused.Io }
+    std.enc.base64_str(bytes, .Standard).replace("/", "")
+}
+
+/// The same object with `TokenKey` set, every other member kept in its place.
+priv fn with_key(object: std.json.Value, key: str) -> std.json.Value {
+    let out = std.json.object()
+    let placed = false
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == "TokenKey" {
+                out.push("TokenKey", std.json.Value.Str { value: key.clone() })
+                placed = true
+            } else {
+                out.push(keys.get(i).clone(), values.get(i).clone())
+            }
+        }
+    }
+    if !placed { out.push("TokenKey", std.json.Value.Str { value: key.clone() }) }
+    out.finish()
+}
+
+priv fn write_object(path: str, object: std.json.Value) needs { std.sys.Fs } fails { SettingsRefused } {
+    try {
+        let text = std.json.format_pretty(object.encode())?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+    } catch {
+        std.sys.IoError { .. } => fail SettingsRefused.Io,
+        std.json.Bad { .. } => fail SettingsRefused.Invalid,
+    }
+}
+
+/// A member of the wrong type or range counts as absent, as an unreadable one does in Kavita.
+priv fn settings_of(object: std.json.Value) -> Settings {
+    Settings {
+        token_key: text_of(object, "TokenKey"),
+        port: port_of(object),
+        ip_addresses: text_of(object, "IpAddresses"),
+        base_url: with_slashes(text_of(object, "BaseUrl")),
+        cache_mb: cache_of(object),
+    }
+}
+
+priv fn text_of(object: std.json.Value, name: str) -> str {
+    match object.get_view(name) {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn port_of(object: std.json.Value) -> u16 {
+    let .Some(value) = object.get_view("Port") else { return DEFAULT_PORT }
+    let .Some(number) = value.as_u64() else { return DEFAULT_PORT }
+    if number == 0 || number > 65535 { return DEFAULT_PORT }
+    number.to_u16()
+}
+
+priv fn cache_of(object: std.json.Value) -> i64 {
+    let .Some(value) = object.get_view("Cache") else { return DEFAULT_CACHE_MB }
+    let .Some(number) = value.as_i64() else { return DEFAULT_CACHE_MB }
+    if number <= 0 { return DEFAULT_CACHE_MB }
+    number
+}
+
+priv fn with_slashes(base: str) -> str {
+    if base.is_empty() { return "/" }
+    let out = if base.starts_with("/") { base.clone() } else { "/$base" }
+    if !out.ends_with("/") { out.push("/") }
+    out
+}
