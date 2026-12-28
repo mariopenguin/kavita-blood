@@ -57,6 +57,15 @@ priv fn root_fault(message: str, position: u64) -> str {
     "{\"$$\":[\"$message Path: $$ | LineNumber: 0 | BytePositionInLine: $position.\"],\"registerDto\":[\"The registerDto field is required.\"]}"
 }
 
+/// The errors of a body refused at `path`, which is listed after the parameter unless it is the
+/// root.
+priv fn fault_at(path: str, message: str, line: u64, position: u64) -> str {
+    let key = std.json.encode(path)
+    let fault = "$key:[${std.json.encode("$message Path: $path | LineNumber: $line | BytePositionInLine: $position.")}]"
+    let parameter = "\"registerDto\":[\"The registerDto field is required.\"]"
+    if path == "$$" { "{$fault,$parameter}" } else { "{$parameter,$fault}" }
+}
+
 test "text and null are read, names in any case, the last of a repeated one winning" {
     provide { std.sys.Host } {
         provide { BodyProbe } {
@@ -118,8 +127,156 @@ test "what is not JSON is refused" {
             assert errors_of(r#"{"username":"b c","password":"Passw0rd!",}"#)? == root_fault("The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options.", 41)
             assert errors_of(r#"{/*a*/"username":"b c"}"#)? == root_fault("'/' is invalid after a value. Expected either ',', '}', or ']'.", 1)
             assert errors_of(r#"{"username":"b c","password":"Passw0rd!"}x"#)? == root_fault("'x' is invalid after a single JSON value. Expected end of data.", 41)
-            for broken in ["{", "{\"a\"", "{\"a\" 1}", "{\"a\":}", "{\"a\":01}", "{\"a\":-}", "{\"a\":1.}", "{\"a\":1e}", "{\"a\":tru}", "{\"a\":\"\\q\"}", "{\"a\":\"\\u12\"}", "{\"a\":\"x", "{\"a\":\"\n\"}", "{a:1}", "{'a':1}", "{\"a\":1 \"b\":2}", "{\"a\":[1,]}", "{\"a\":[1}", "}", ",", "\"", "nul", "1.e", "{\"username\":\"\\ud800\"}"] {
-                assert "$broken ${post(broken, "application/json").status}" == "$broken 400"
+        }
+    }
+}
+
+test "broken JSON is refused with the original's message" {
+    provide { std.sys.Host } {
+        provide { BodyProbe } {
+            let broken: Vec<(str, str, str, u64)> = [
+                ("{", "$$", "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.", 1),
+                // Ruled: text for input that ends early may differ. The original says "Expected
+                // a value, but instead reached end of data." here.
+                ("{\"a\"", "$$", "Expected depth to be zero at the end of the JSON payload. There is an open JSON object or array that should be closed.", 4),
+                ("{\"a\" 1}", "$$", "'1' is invalid after a property name. Expected a ':'.", 5),
+                ("{\"a\":}", "$$.a", "'}' is an invalid start of a value.", 5),
+                ("{\"a\":01}", "$$.a", "Invalid leading zero before '1'.", 6),
+                ("{\"a\":-}", "$$.a", "'}' is invalid within a number, immediately after a sign character ('+' or '-'). Expected a digit ('0'-'9').", 6),
+                ("{\"a\":1.}", "$$.a", "'}' is invalid within a number, immediately after a decimal point ('.'). Expected a digit ('0'-'9').", 7),
+                ("{\"a\":1e}", "$$.a", "'}' is invalid within a number, immediately after a sign character ('+' or '-'). Expected a digit ('0'-'9').", 7),
+                ("{\"a\":tru}", "$$.a", "'tru}' is an invalid JSON literal. Expected the literal 'true'.", 8),
+                ("{\"a\":\"\\q\"}", "$$.a", "'q' is an invalid escapable character within a JSON string. The string should be correctly escaped.", 7),
+                ("{\"a\":\"\\u12\"}", "$$.a", "'\"' is not a hex digit following '\\u' within a JSON string. The string should be correctly escaped.", 10),
+                ("{\"a\":\"x", "$$.a", "Expected end of string, but instead reached end of data.", 7),
+                ("{\"a\":\"\n\"}", "$$.a", "'0x0A' is invalid within a JSON string. The string should be correctly escaped.", 6),
+                ("{a:1}", "$$", "'a' is an invalid start of a property name. Expected a '\"'.", 1),
+                ("{'a':1}", "$$", "''' is an invalid start of a property name. Expected a '\"'.", 1),
+                ("{\"a\":1 \"b\":2}", "$$", "'\"' is invalid after a value. Expected either ',', '}', or ']'.", 7),
+                ("{\"a\":[1,]}", "$$.a", "The JSON array contains a trailing comma at the end which is not supported in this mode. Change the reader options.", 8),
+                ("{\"a\":[1}", "$$.a", "'}' is invalid without a matching open.", 7),
+                ("}", "$$", "'}' is an invalid start of a value.", 0),
+                (",", "$$", "',' is an invalid start of a value.", 0),
+                ("\"", "$$", "Expected end of string, but instead reached end of data.", 1),
+                ("nul", "$$", "'nul' is an invalid JSON literal. Expected the literal 'null'.", 3),
+                ("1.e", "$$", "'e' is invalid within a number, immediately after a decimal point ('.'). Expected a digit ('0'-'9').", 2),
+                ("{\"username\":\"\\ud800\"}", "$$.username", "The JSON value could not be converted to System.String.", 20),
+            ]
+            for (body, path, message, position) in broken {
+                assert errors_of(body)? == fault_at(path, message, 0, position)
+            }
+        }
+    }
+}
+
+test "a property name with special characters is bracketed in the path" {
+    provide { std.sys.Host } {
+        provide { BodyProbe } {
+            // The name as the body spells it, and as the path does.
+            let bracketed: Vec<(str, str)> = [
+                ("a b", "a b"),
+                ("a.b", "a.b"),
+                ("a'b", "a'b"),
+                ("a\\\"b", "a\"b"),
+                ("a/b", "a/b"),
+                ("a\\/b", "a/b"),
+                ("a[b", "a[b"),
+                ("a]b", "a]b"),
+                ("a(b", "a(b"),
+                ("a)b", "a)b"),
+                ("a\\tb", "a\tb"),
+                ("a\\nb", "a\nb"),
+                ("a\\rb", "a\rb"),
+                ("a\\fb", "a\u{C}b"),
+                ("a\\bb", "a\u{8}b"),
+                ("a\\\\b", "a\\b"),
+                ("a\u{85}b", "a\u{85}b"),
+                ("a\u{2028}b", "a\u{2028}b"),
+                ("a\u{2029}b", "a\u{2029}b"),
+                ("a\\u0020b", "a b"),
+                ("zzzzzzzzzzzzzzzz b", "zzzzzzzzzzzzzzzz b"),
+            ]
+            for (sent, name) in bracketed {
+                assert errors_of("{\"$sent\":tru}")? == fault_at("$$['$name']", "'tru}' is an invalid JSON literal. Expected the literal 'true'.", 0, sent.len() + 7)
+            }
+            // Characters that look as if they might be special and are not.
+            let plain: Vec<(str, str)> = [
+                ("a\u{A0}b", "a\u{A0}b"),
+                ("a\\u000bb", "a\u{B}b"),
+                ("a-b", "a-b"),
+                ("a$$b", "a$$b"),
+                ("a{b", "a{b"),
+            ]
+            for (sent, name) in plain {
+                assert errors_of("{\"$sent\":tru}")? == fault_at("$$.$name", "'tru}' is an invalid JSON literal. Expected the literal 'true'.", 0, sent.len() + 7)
+            }
+        }
+    }
+}
+
+test "a lone surrogate in a property name refuses the body" {
+    provide { std.sys.Host } {
+        provide { BodyProbe } {
+            let dto = "The JSON value could not be converted to $DTO."
+            let refused: Vec<(str, u64)> = [
+                ("{\"\\ud800\":1}", 10),
+                ("{\"a\\udc00\":\"x\"}", 11),
+                ("{\"username\":\"bob\",\"\\ud800\":1}", 27),
+                ("{\"\\ud800\" :   1}", 11),
+                ("{\"\\ud800\":}", 10),
+                ("{\"\\ud800\":{\"a\":tru}}", 10),
+                ("{\"a b\\ud800\":1}", 13),
+            ]
+            for (body, position) in refused {
+                assert errors_of(body)? == root_fault(dto, position)
+            }
+            assert errors_of(r#"{"\ud800" 1}"#)? == root_fault("'1' is invalid after a property name. Expected a ':'.", 10)
+            // Only the names of the body's own properties are read.
+            assert read(r#"{"x":{"\ud800":1},"y":["\ud800"],"z":"\ud800","\ud83d\ude00":1}"#)? == "- - -"
+            let not_text = std.bytes.of_str(r#"{".":1}"#)
+            not_text[2] = 255u8
+            assert post(not_text.view_of(), "application/json").status == 200
+        }
+    }
+}
+
+test "a bad literal quotes the rest of the text" {
+    provide { std.sys.Host } {
+        provide { BodyProbe } {
+            // Body, path, word, what is quoted, line and position.
+            let bad: Vec<(str, str, str, str, u64, u64)> = [
+                ("{\"x\":[tru]}", "$$.x", "true", "tru]}", 0, 9),
+                ("{\"x\":{\"a\":nul}}", "$$.x", "null", "nul}}", 0, 13),
+                ("{\"x\":[1,fals,2],\"username\":\"bob\"}", "$$.x", "false", "fals,2],\"username\":\"bob\"}", 0, 12),
+                ("{\"x\":[[trux]]}", "$$.x", "true", "trux]]}", 0, 10),
+                ("{\"x\":[t]}", "$$.x", "true", "t]}", 0, 7),
+                ("{\"username\":tru,\"a\":1}", "$$.username", "true", "tru,\"a\":1}", 0, 15),
+                ("{\"x\":[  fal se]}", "$$.x", "false", "fal se]}", 0, 11),
+                ("{\n\"x\":\n[tru]\n}", "$$.x", "true", "tru]\n}", 2, 4),
+                ("{\"x\":tru , \"y\":1}\n\n", "$$.x", "true", "tru , \"y\":1}\n\n", 0, 8),
+                ("{\"a b\":{\"c d\":tru}}", "$$['a b']", "true", "tru}}", 0, 17),
+                ("trux   ", "$$", "true", "trux   ", 0, 3),
+                ("nul l", "$$", "null", "nul l", 0, 3),
+            ]
+            for (body, path, word, rest, line, position) in bad {
+                assert errors_of(body)? == fault_at(path, "'$rest' is an invalid JSON literal. Expected the literal '$word'.", line, position)
+            }
+        }
+    }
+}
+
+test "an empty body is judged before the charset" {
+    provide { std.sys.Host } {
+        provide { BodyProbe } {
+            let required = r#"{"":["A non-empty request body is required."],"registerDto":["The registerDto field is required."]}"#
+            for content_type in ["application/json; charset=latin1", "application/json; charset=utf-16", "text/json; charset=bogus", "application/problem+json; charset=latin1"] {
+                let res = post("", content_type)
+                assert res.status == 400 && res.body_text()?.contains(required[1..required.len() - 1])
+                assert post("null", content_type).status == 415
+                assert post("  ", content_type).status == 415
+            }
+            for content_type in ["", "text/plain", "application/xml; charset=utf-8"] {
+                assert post("", content_type).status == 415
             }
         }
     }

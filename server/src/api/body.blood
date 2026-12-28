@@ -5,6 +5,9 @@ namespace kavita.api
 priv const NOT_TEXT: str = "The JSON value could not be converted to System.String."
 priv const NO_TOKENS: str = "The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true."
 
+/// The characters that make System.Text.Json write a property's name as `['name']` in a path.
+priv const BRACKETED: str = ". '/\"[]()\\\t\n\r\u{08}\u{0C}\u{85}\u{2028}\u{2029}"
+
 /// The fields asked for, `.None` where one is missing or `null`; or the answer that refuses
 /// the body.
 pub enum Bound {
@@ -21,8 +24,11 @@ priv struct Unreadable {
 /// `dto` and `param` are the original's names for what the body becomes; `names` are the
 /// DTO's text properties, which a body may spell in any case.
 pub fn read_fields(req: http.Request, dto: str, param: str, names: [str]) -> Bound needs { std.sys.Random } {
-    if !is_json_type(req.header("Content-Type") ?? "") { return .Refused(unsupported_media_type()) }
+    let content_type = req.header("Content-Type") ?? ""
+    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
     let body: [u8] = req.body_bytes()
+    // The original judges a body of no bytes before it looks at the charset.
+    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
     let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
     let src = body[skipped..body.len()]
     if src.len() == 0 || is_null(src) {
@@ -37,12 +43,17 @@ pub fn read_fields(req: http.Request, dto: str, param: str, names: [str]) -> Bou
     }
 }
 
-/// `application/json`, `text/json` or an `application/*+json`, in UTF-8 if it names a charset.
+/// `application/json`, `text/json` or an `application/*+json`.
 priv fn is_json_type(header: str) -> bool {
     let parts = header.split(";")
     if parts.is_empty() { return false }
     let media = parts[0].trim().lower()
-    if !(media == "application/json" || media == "text/json" || (media.starts_with("application/") && media.ends_with("+json"))) { return false }
+    media == "application/json" || media == "text/json" || (media.starts_with("application/") && media.ends_with("+json"))
+}
+
+/// Whether the charset is UTF-8, if the header names one.
+priv fn is_utf8(header: str) -> bool {
+    let parts = header.split(";")
     for i in 1..parts.len() {
         let parameter = parts[i].trim().lower()
         if parameter.starts_with("charset=") && parameter != "charset=utf-8" && parameter != "charset=\"utf-8\"" { return false }
@@ -85,6 +96,16 @@ priv fn text_of(src: [u8], from: u64, to: u64) -> Option<str> {
     (try strict.read_str()).ok()
 }
 
+/// The path of a property of the body's object.
+priv fn path_of(name: str) -> str {
+    for c in name.chars() {
+        for special in BRACKETED.chars() {
+            if c == special { return "$$['$name']" }
+        }
+    }
+    "$$.$name"
+}
+
 /// Where the first token of a value that is not text ends, which is where the original stops.
 priv fn token_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
     if src[from] == '{' || src[from] == '[' { return from + 1 }
@@ -108,9 +129,18 @@ priv fn object_fields(src: [u8], dto: str, names: [str]) -> Vec<Option<str>> fai
             loop (item: u64 = at) {
                 let name_at = property_start(src, item)?
                 let name_end = string_end(src, name_at)?
-                let name = text_of(src, name_at, name_end) ?? ""
                 let colon = colon_end(src, name_end)?
-                path = "$$.$name"
+                let name = match text_of(src, name_at, name_end) {
+                    .Some(read) => read,
+                    // Bytes that are not UTF-8 pass, and name no property. A lone surrogate
+                    // refuses the body, under the root and after the colon.
+                    .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
+                        fail fault("The JSON value could not be converted to $dto.", colon)
+                    } else {
+                        ""
+                    },
+                }
+                path = path_of(name)
                 let start = value_start(src, colon)?
                 let wanted: Option<u64> = .None
                 for i in 0..names.len() {

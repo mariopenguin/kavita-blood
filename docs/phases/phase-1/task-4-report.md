@@ -67,6 +67,34 @@ which the routes of 4.5 onwards use (`user_by_email` waits for task 6).
   trace values are masked by shape.
 - Until 4.9 the refresh token in the answer is a fresh one that nothing stores.
 
+## Fix round 1 (4.5c, 4.5d)
+4.5c:
+- `api/blank.blood`: `is_blank`, for sign-in too. `std.text.is_whitespace` has exactly .NET's
+  `char.IsWhiteSpace` set (tested per character). The original calls U+00A0, U+0085, U+2003, VT and FF blank.
+- Preferences, original run with each column `NULL`: `ThemeId` gives the default theme with `id: 0`;
+  `CustomKeyBinds` `{}`; `BookReaderHighlightSlots` `[]`; `OpdsPreferences`, `SocialPreferences` and
+  `KoboSyncPreferences` `null`. The columns were set while it ran: it does not start with `NULL` slots.
+- Admin role removed, original: 400 `Something went wrong when registering user`, no rows. Ours the same,
+  through a query that fails `NotFound` inside the transaction (log: `database Error.NotFound`).
+- That answer covers what follows the look for an admin, as the original's `try` does.
+
+4.5d:
+- The original quotes the rest of the body for every bad literal, at any depth.
+- Names holding any of `. '/"[]()\`, `\t \n \r \b \f`, U+0085, U+2028 or U+2029 are written `$['name']`;
+  a lone surrogate refuses only in a top-level name, at the end of the colon. `field_order` now splits on `[`.
+- A body of no bytes is judged after the media type and before the charset.
+- `body_tests.blood` compares whole messages; only `{"a"` keeps another text (input ends early).
+- Seen and left as they are: the original lists `$.` (empty name) before `registerDto`; it answers a body
+  of only a byte-order mark with "no JSON tokens" (we say it is required); it shows U+FFFD in the path of a
+  name that is not UTF-8 (we write `$.`); and it deletes the new admin if building the answer fails.
+
+Commands, from the worktree:
+- `blood test`: 170/170 before the round; the whole suite runs again in `tools/step.sh`.
+- 4.5c: `blood test` of the new and touched test files, red 10/10, then 19/19; `blood check` ok.
+- 4.5d: `blood test server/src/api/body_tests.blood`, red 5/12, then 12/12; 42/42 with the answer and
+  register tests; `blood check` ok; `blood lint` no new warning.
+- `tools/reference/start.sh 5015` on a copy of `.reference` in the worktree.
+
 ## 4.6 login
 - `api/login.blood`, `db/sign_ins.blood` (key owner, reset of the failure count),
   `auth/password_check.blood`: the check is a service (`PasswordCheck`, layer `Pbkdf2Check` in `main`),

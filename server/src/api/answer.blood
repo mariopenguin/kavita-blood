@@ -81,10 +81,11 @@ priv fn problem(status: u16, move body: str) -> http.Response {
 }
 
 /// The order `ModelStateDictionary` lists fields in: less nested first, then segment by
-/// segment, shorter before longer and then alphabetically ignoring case.
+/// segment, shorter before longer and then alphabetically ignoring case. A `[` starts a
+/// segment as a `.` does.
 priv fn field_order(a: str, b: str) -> Ordering {
-    let left = a.split(".")
-    let right = b.split(".")
+    let left = a.replace("[", ".[").split(".")
+    let right = b.replace("[", ".[").split(".")
     match left.len().cmp(right.len()) {
         .Equal => {}
         unequal => return unequal,
