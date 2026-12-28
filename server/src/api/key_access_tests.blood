@@ -15,3 +15,12 @@ test "a key is tried once a minute, and no more keys are remembered than fit" {
     assert admit(mut tried, 9999, 120_000_000_000)
     assert tried.len() == 1024
 }
+
+test "a clock read before another thread's attempt is not a minute later than it" {
+    let tried: Vec<Attempt> = []
+    assert admit(mut tried, 1, 60_000_000_000)
+    // Each thread reads the clock before it waits for the list, so it can arrive with an older time.
+    assert !admit(mut tried, 1, 59_999_999_999)
+    assert !admit(mut tried, 1, 0)
+    assert admit(mut tried, 2, 0)
+}

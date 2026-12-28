@@ -246,3 +246,33 @@ test "a refused sign-in leaves one line with the outcome and the address, never 
         }
     }
 }
+
+/// Does the real check after the account's first other sign-in has replaced the hash it is
+/// checking against, as a second worker can.
+priv layer Overtaken: kavita.auth.PasswordCheck needs { sql.Db, std.sys.Random } {
+    fn matches(stored: str, password: str) -> bool {
+        if stored == OLD_HASH {
+            let made = (try kavita.auth.hash_password(password)).ok() ?? ""
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = $made".exec() ?? 0
+        }
+        kavita.auth.verify_password(stored, password)
+    }
+}
+
+test "of two first sign-ins at once on an old hash, the one that is overtaken signs in too" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("login")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), Overtaken, KeyAccessLog, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", OLD_HASH, roles)?
+            assert login_body(named("Kim", "Passw0rd!")).status == 200
+            assert failures_of(kim)? == 0
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = $OLD_HASH".exec()?
+            assert login_as("Kim", "wrong!")? == NOT_CORRECT
+            assert failures_of(kim)? == 1
+        }
+    }
+}
