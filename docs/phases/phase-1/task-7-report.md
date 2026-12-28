@@ -34,3 +34,17 @@ marked on `update_preferences_answer`.
 
 `preferences_of` now accepts `null` where a save can leave it (slots, key bind lists and their items,
 controller sequence) and writes colour alphas as .NET does; without this, sign-in failed after such a save.
+
+## 7.3 Comparison
+- `tools/compare/compare.py tests/scenarios/preferences.json` (built server, fresh original): 216/218. The
+  two others are the original's `500`s, whose body is its stack trace.
+- Same requests to both servers on copies of one database with a read-only user, a plain user, libraries,
+  collections, reading lists and a second theme, comparing answers and the `AppUserPreferences` rows: it
+  found that a theme with a `null` name saves nothing in the original (fixed, covered by a test); apart
+  from that all equal, stored JSON byte for byte, except the body of the two `500`s.
+- The original opened a database saved here and answered `get-preferences` with the same values.
+
+Concerns:
+- Answers (not stored text) keep the known `std.json` difference: characters such as emoji are written
+  literally where ASP.NET escapes them.
+- A `float` sent as a string with a plus sign or leading zeros is refused; the original takes it.
