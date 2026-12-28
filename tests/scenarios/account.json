@@ -826,6 +826,181 @@
   }
  },
  {
+  "name": "account: signed in",
+  "method": "GET",
+  "path": "/api/account",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  },
+  "ignore": [
+   "authKeys.0.lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "account: api key",
+  "method": "GET",
+  "path": "/api/account",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  },
+  "ignore": [
+   "authKeys.0.lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "account: nobody",
+  "method": "GET",
+  "path": "/api/account",
+  "headers": {}
+ },
+ {
+  "name": "account: bad token",
+  "method": "GET",
+  "path": "/api/account",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
+  "name": "account/roles: signed in",
+  "method": "GET",
+  "path": "/api/account/roles",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  }
+ },
+ {
+  "name": "account/roles: api key",
+  "method": "GET",
+  "path": "/api/account/roles",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  }
+ },
+ {
+  "name": "account/roles: nobody",
+  "method": "GET",
+  "path": "/api/account/roles",
+  "headers": {}
+ },
+ {
+  "name": "account/roles: bad token",
+  "method": "GET",
+  "path": "/api/account/roles",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
+  "name": "account/email-confirmed: signed in",
+  "method": "GET",
+  "path": "/api/account/email-confirmed",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  }
+ },
+ {
+  "name": "account/email-confirmed: api key",
+  "method": "GET",
+  "path": "/api/account/email-confirmed",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  }
+ },
+ {
+  "name": "account/email-confirmed: nobody",
+  "method": "GET",
+  "path": "/api/account/email-confirmed",
+  "headers": {}
+ },
+ {
+  "name": "account/email-confirmed: bad token",
+  "method": "GET",
+  "path": "/api/account/email-confirmed",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
+  "name": "account/is-email-valid: signed in",
+  "method": "GET",
+  "path": "/api/account/is-email-valid",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  }
+ },
+ {
+  "name": "account/is-email-valid: api key",
+  "method": "GET",
+  "path": "/api/account/is-email-valid",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  }
+ },
+ {
+  "name": "account/is-email-valid: nobody",
+  "method": "GET",
+  "path": "/api/account/is-email-valid",
+  "headers": {}
+ },
+ {
+  "name": "account/is-email-valid: bad token",
+  "method": "GET",
+  "path": "/api/account/is-email-valid",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
+  "name": "account/oidc-authenticated: signed in",
+  "method": "GET",
+  "path": "/api/account/oidc-authenticated",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  }
+ },
+ {
+  "name": "account/oidc-authenticated: api key",
+  "method": "GET",
+  "path": "/api/account/oidc-authenticated",
+  "headers": {
+   "x-api-key": "{apiKey}"
+  }
+ },
+ {
+  "name": "account/oidc-authenticated: nobody",
+  "method": "GET",
+  "path": "/api/account/oidc-authenticated",
+  "headers": {}
+ },
+ {
+  "name": "account/oidc-authenticated: bad token",
+  "method": "GET",
+  "path": "/api/account/oidc-authenticated",
+  "headers": {
+   "Authorization": "Bearer x"
+  }
+ },
+ {
+  "name": "account: other spelling",
+  "method": "GET",
+  "path": "/API/Account/",
+  "headers": {
+   "Authorization": "Bearer {t}"
+  },
+  "ignore": [
+   "authKeys.0.lastAccessedAtUtc"
+  ]
+ },
+ {
+  "name": "account/oidc-authenticated: cookie",
+  "method": "GET",
+  "path": "/api/account/oidc-authenticated",
+  "headers": {
+   "Cookie": ".AspNetCore.Cookies=x"
+  }
+ },
+ {
   "name": "lockout: wrong 1",
   "method": "POST",
   "path": "/api/account/login",

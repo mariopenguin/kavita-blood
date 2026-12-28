@@ -1,0 +1,43 @@
+/// What a client reads about its account. None of these hands out tokens or writes anything.
+namespace kavita.api
+
+/// Kavita's role names, in the order it declares them.
+priv const ROLE_NAMES: [str; 9] = ["Admin", "Pleb", "Download", "Change Password", "Bookmark", "Change Restriction", "Login", "Read Only", "Promote"]
+
+/// `GET /api/account`: the user as signing in answers it, without tokens. The original also
+/// refuses one who may not sign in, whom the access check here has already turned away.
+pub fn account_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error, Failed } {
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized() }
+    account_json(user, .None, .Stored)?
+}
+
+/// `GET /api/account/roles`.
+pub fn roles_answer() -> http.Response {
+    let roles: Vec<str> = []
+    for name in ROLE_NAMES { roles.push(name.clone()) }
+    ok_json(roles)
+}
+
+/// `GET /api/account/oidc-authenticated`. There is no single sign-on here, so nobody is.
+pub fn oidc_authenticated_answer() -> http.Response {
+    ok_json(false)
+}
+
+/// `GET /api/account/email-confirmed`.
+pub fn email_confirmed_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized() }
+    ok_json(user.email_confirmed)
+}
+
+/// `GET /api/account/is-email-valid`.
+pub fn email_valid_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized() }
+    ok_json(is_email(user.email.clone() ?? ""))
+}
+
+/// .NET's `EmailAddressAttribute`.
+priv fn is_email(text: str) -> bool {
+    if text.contains("\r") || text.contains("\n") { return false }
+    let parts = text.split("@")
+    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty()
+}

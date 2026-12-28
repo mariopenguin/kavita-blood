@@ -163,3 +163,10 @@ Commands, from the worktree:
 - `blood test server/src/api/login_review_tests.blood`: red 3/3 then green (items 1, 2); red 3/7, then 10/10
   with `sign_ins_tests.blood` (items 3 to 6; the stamp test of item 4 was seen red by changing the code).
 - `blood lint`: nothing new in the touched files. `tools/step.sh` runs check and the whole suite.
+
+## 4.11 Read-only account routes
+- `api/account.blood`: `GET account` (no tokens), `roles`, `email-confirmed`, `is-email-valid` (signed in,
+  token or key) and `oidc-authenticated` (anyone, always `false`).
+- `is-email-valid` is .NET's rule: one `@`, neither first nor last, no line break.
+- Comparator: 123/123 equal.
+- Concern: `oidc-authenticated` and the cookie rule of `refresh-account` assume no single sign-on.
