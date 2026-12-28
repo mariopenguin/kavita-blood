@@ -1,0 +1,56 @@
+namespace native
+
+fn data(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read("tests/data/$name")?
+}
+
+test "a RAR entry is listed and read" {
+    provide { std.sys.SystemFs, ArchiveLib } {
+        let rar = data("comicinfo.rar")?
+        let names = archive_names(rar)?
+        assert names.contains("ComicInfo.xml")
+        assert archive_entry(rar, "ComicInfo.xml")?.len() > 0
+    }
+}
+
+test "a 7z entry is listed and read" {
+    provide { std.sys.SystemFs, ArchiveLib } {
+        let cb7 = data("comicinfo.cb7")?
+        let names = archive_names(cb7)?
+        assert names.len() > 0
+        assert archive_entry(cb7, names[0])?.len() > 0
+    }
+}
+
+test "damaged, missing and oversized archives fail without trapping" {
+    provide { std.sys.SystemFs, ArchiveLib } {
+        let cb7 = data("comicinfo.cb7")?
+        assert (try archive_names(std.bytes.of_str("not an archive at all"))) is .Err
+        assert (try archive_names([])) is .Err
+        assert (try archive_names(cb7.view_of()[0..cb7.len() / 2])) is .Err
+        assert (try archive_entry(cb7, "nope")) == .Err(.Missing)
+        let names = archive_names(cb7)?
+        assert (try archive_entry(cb7, names[0], ArchiveLimits { max_entry_bytes: 1 })) == .Err(.TooLarge)
+    }
+}
+
+test "a PDF page renders as RGBA" {
+    provide { std.sys.SystemFs, PdfLib } {
+        let pdf = data("two-pages.pdf")?
+        assert pdf_page_count(pdf)? == 2
+        let r = pdf_render(pdf, 0, 2.0)?
+        assert r.width == 400 && r.height == 600
+        let corner = (599 * 400 + 5) * 4
+        assert r.rgba[corner] == 255 && r.rgba[corner + 1] == 0 && r.rgba[corner + 2] == 0
+        assert r.rgba[0] == 255 && r.rgba[1] == 255 && r.rgba[2] == 255 && r.rgba[3] == 255
+    }
+}
+
+test "locked, damaged and out-of-range PDFs fail without trapping" {
+    provide { std.sys.SystemFs, PdfLib } {
+        let pdf = data("two-pages.pdf")?
+        assert (try pdf_page_count(data("locked.pdf")?)) == .Err(.Locked)
+        assert (try pdf_page_count(std.bytes.of_str("%PDF-1.4 nope"))) == .Err(.Damaged)
+        assert (try pdf_render(pdf, 2, 1.0)) is .Err(.BadPage)
+    }
+}

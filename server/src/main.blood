@@ -1,0 +1,39 @@
+/// Kavita server entry point.
+namespace kavita
+
+const DEFAULT_PORT: u16 = 5000
+
+const ROUTE_HEALTH: u32 = 1
+
+/// Every HTTP route the server answers.
+pub layer Api: http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/api/health", ROUTE_HEALTH)?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
+        match req.route_id {
+            ROUTE_HEALTH => .Reply(plain(200, move "Ok")),
+            _ => .Reply(http.Response.empty(404)),
+        }
+    }
+
+    /// Kavita forbids framing on every response, whatever the route.
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        head.headers.set("X-Frame-Options", "SAMEORIGIN") ?? ()
+        head.headers.set("Content-Security-Policy", "frame-ancestors 'none';") ?? ()
+    }
+}
+
+/// A plain-text answer with the charset ASP.NET always states.
+pub fn plain(status: u16, move text: str) -> http.Response {
+    http.Response.text(status, move text).with_content_type("text/plain; charset=utf-8")
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None, Api } {
+        std.sys.Stdio.eprintln("Kavita (Blood) listening on http://127.0.0.1:$DEFAULT_PORT")
+        http.serve_exchange(DEFAULT_PORT)?
+    }
+}

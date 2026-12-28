@@ -1,0 +1,12 @@
+/// Phase 0 feasibility checks. Not part of the server.
+Package {
+    name: "spikes"
+    src: "src"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "jwt", source: .Blood, caps: [] }
+        Dep { name: "zip", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+        Dep { name: "native", allow_ffi: true }
+    ]
+}

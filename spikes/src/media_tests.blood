@@ -1,0 +1,15 @@
+namespace spikes
+
+test "a CBZ page becomes a WebP thumbnail" {
+    provide { std.sys.SystemFs } {
+        let opts = zip.Options.default()
+        let raw = std.sys.Fs.read("tests/data/comic.cbz")?
+        let archive = zip.Archive.from_bytes_with(raw, opts)?
+        let page = archive.bytes("page01.png", opts)?
+        let src = image.decode(page, image.Caps.default())?
+        let thumb = image.resample(src, 320, 455, .Lanczos)?
+        let webp = image.webp_encode(thumb)?
+        let back = image.inspect(webp, image.Caps.default())?
+        assert back.w == 320 && back.h == 455
+    }
+}

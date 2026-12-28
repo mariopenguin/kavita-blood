@@ -1,0 +1,16 @@
+namespace spikes
+
+// Issued by a throwaway Kavita v0.9.2 instance; the key protects nothing.
+const KAVITA_KEY: str = "Nyvz0VvPefqk15kYzjMtvmgXm3MYOPcnTmF4bpgBb3pMFfNfomlptzm4e167LgV09Cadwlb7AoE1kJQbHxiU46wldwZsTLxYuuX7VcFsAgNeW5hn7PzlUp+TOsepXPxT09lis2R7OytUYihLmpFg1EskC63N5J4IuUFOmyBzr1HUJDvKCd6+DVrbykvOGg1iqInVePOKio1kzpkFyO45nhC5UQ5bX3G19SSDZ1inb5ZhWEe8gY+mqiruKjWNXyTaoxDKEpVZKC3I5p21Xa4gcOFECf8e9qI+hNmgIuoKdGQU5twJjFMhF1kcnNFx077NW4c16b3ubY5LRusR3A=="
+const KAVITA_TOKEN: str = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJuYW1lIjoiYWRtaW4iLCJuYW1laWQiOiIxIiwiU2VjdXJpdHlTdGFtcCI6IkdBUkc1VEFBSFE1S0NMR0FBTlFXNE9JWE00UTJRRlVIIiwicm9sZSI6WyJBZG1pbiIsIkxvZ2luIl0sIm5iZiI6MTc5ODQ3MjYyNCwiZXhwIjoxNzk4NzMxODI0LCJpYXQiOjE3OTg0NzI2MjR9.xGReozSpo25Uo0t0BiGNg1sXB1BZcy-JI8XQSoQf69aFbvJ9LDHbJeTAZOzv2gKXyhjX_2Hx2_Vp-5KsH6JlZA"
+
+test "a token issued by Kavita verifies, and an altered one does not" {
+    let key = jwt.VerifyingKey.hs512(std.bytes.of_str(KAVITA_KEY))?
+    let at = jwt.Validation.new(.HS512, 1_798_472_700)
+    let token = jwt.verify(KAVITA_TOKEN, key, at)?
+    assert token.payload_json.contains("\"nameid\":\"1\"")
+    let late = jwt.Validation.new(.HS512, 1_898_472_700)
+    assert (try jwt.verify(KAVITA_TOKEN, key, late)) is .Err
+    let other = jwt.VerifyingKey.hs512(std.bytes.of_str(KAVITA_KEY.replace("N", "M")))?
+    assert (try jwt.verify(KAVITA_TOKEN, other, at)) is .Err
+}

@@ -1,0 +1,47 @@
+/// SignalR over Server-Sent Events, and static files with byte ranges.
+///
+/// The hub offers only the ServerSentEvents transport, so no WebSocket code is needed. Messages end
+/// with the record separator 0x1E, which SSE carries unchanged.
+namespace spikes
+
+const NEGOTIATE: u32 = 1
+const STREAM: u32 = 2
+const SEND: u32 = 3
+const FILE: u32 = 4
+const RS: str = "\u{1e}"
+
+pub layer Realtime: http.Exchange needs { http.SseHub, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/hubs/messages/negotiate", NEGOTIATE)?
+        b.add(.Get, "/hubs/messages", STREAM)?
+        b.add(.Post, "/hubs/messages", SEND)?
+        b.add(.Get, "/files/{name}", FILE)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
+        match req.route_id {
+            NEGOTIATE => .Reply(http.Response.bytes(200, std.bytes.of_str(r#"{"negotiateVersion":1,"connectionId":"c1","connectionToken":"t1","availableTransports":[{"transport":"ServerSentEvents","transferFormats":["Text"]}]}"#)).with_content_type("application/json")),
+            STREAM => {
+                let _ = http.SseHub.subscribe(meta.conn_id, "t1")
+                .Sse { head: http.ResponseHead.new(200), config: http.SseConfig { heartbeat_ms: 15_000 } }
+            },
+            SEND => {
+                let text = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                if text.contains("\"protocol\"") {
+                    let _ = http.SseHub.publish("t1", http.SseFrame.data("{}$RS"))
+                    let _ = http.SseHub.publish("t1", http.SseFrame.data("{\"type\":1,\"target\":\"OnlineUsers\",\"arguments\":[[1]]}$RS"))
+                }
+                .Reply(http.Response.empty(200))
+            },
+            FILE => .Reply(http.serve_file(std.path.OsPath.from_str("tests/data"), req.param(0) ?? "", req)),
+            _ => .Reply(http.Response.empty(404)),
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, http.WorkerLane.None, http.PipeLane.None, http.Ticker.None, http.SseHub.Memory(http.SseHubConfig {}), Realtime } {
+        http.serve_exchange(5055)?
+    }
+}

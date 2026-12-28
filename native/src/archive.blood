@@ -1,0 +1,106 @@
+/// Read-only RAR, 7z, ZIP and TAR access through libarchive.
+///
+/// The archive handle never leaves this file, so the input bytes always outlive it.
+namespace native
+
+const KN_END: i32 = 0
+const KN_OK: i32 = 1
+const NAME_CAP: u64 = 4_096
+const CHUNK: u64 = 65_536
+
+pub extern service ArchiveLib {
+    fn open(data: [u8]) -> u64 = "kn_archive_open"
+    fn next(h: u64, mut name: [u8], mut name_len: u64, mut size: i64) -> i32 = "kn_archive_next"
+    fn read(h: u64, mut out: [u8]) -> i64 = "kn_archive_read"
+    fn close(h: u64) = "kn_archive_close"
+}
+
+@derive(Eq, Show)
+pub enum ArchiveError {
+    /// Not an archive, or damaged.
+    Damaged,
+    /// Larger than the caller's limits.
+    TooLarge,
+    /// No entry has the requested name.
+    Missing,
+}
+
+/// Ceilings that stop a hostile archive from exhausting memory.
+@derive(Copy)
+pub struct ArchiveLimits {
+    pub max_entries: u64 = 20_000,
+    pub max_entry_bytes: u64 = 268_435_456,
+}
+
+/// Names of every regular file, in archive order. Names that are not UTF-8 are skipped.
+pub fn archive_names(data: [u8], limits: ArchiveLimits = ArchiveLimits {}) -> Vec<str>
+    needs { ArchiveLib }
+    fails { ArchiveError }
+{
+    let h = ArchiveLib.open(data)
+    if h == 0 { fail .Damaged }
+    defer ArchiveLib.close(h)
+    let names: Vec<str> = []
+    let seen: u64 = 0
+    loop {
+        match next_name(h)? {
+            .End => return names,
+            .Entry(name) => {
+                seen += 1
+                if seen > limits.max_entries { fail .TooLarge }
+                if name is .Some(n) { names.push(n) }
+            }
+        }
+    }
+}
+
+/// The uncompressed bytes of the first entry called `wanted`.
+pub fn archive_entry(data: [u8], wanted: str, limits: ArchiveLimits = ArchiveLimits {}) -> Vec<u8>
+    needs { ArchiveLib }
+    fails { ArchiveError }
+{
+    let h = ArchiveLib.open(data)
+    if h == 0 { fail .Damaged }
+    defer ArchiveLib.close(h)
+    let seen: u64 = 0
+    loop {
+        match next_name(h)? {
+            .End => fail .Missing,
+            .Entry(name) => {
+                seen += 1
+                if seen > limits.max_entries { fail .TooLarge }
+                if name is .Some(n) && n == wanted { return read_current(h, limits.max_entry_bytes)? }
+            }
+        }
+    }
+}
+
+priv enum Step {
+    End,
+    Entry(Option<str>),
+}
+
+priv fn next_name(h: u64) -> Step needs { ArchiveLib } fails { ArchiveError } {
+    let name: Vec<u8> = Vec.filled(NAME_CAP, 0u8)
+    let name_len: u64 = 0
+    let size: i64 = 0
+    let status = ArchiveLib.next(h, mut name.slice_mut(0, NAME_CAP), mut name_len, mut size)
+    if status == KN_END { return .End }
+    if status != KN_OK { fail .Damaged }
+    if name_len > NAME_CAP { return .Entry(.None) }
+    let text = std.text.from_utf8_slice(name.view_of()[0..name_len]) catch { _ => return .Entry(.None) }
+    .Entry(.Some(text))
+}
+
+priv fn read_current(h: u64, max: u64) -> Vec<u8> needs { ArchiveLib } fails { ArchiveError } {
+    let out = std.bytes.Bytes.new()
+    let chunk: Vec<u8> = Vec.filled(CHUNK, 0u8)
+    loop {
+        let n = ArchiveLib.read(h, mut chunk.slice_mut(0, CHUNK))
+        if n < 0 { fail .Damaged }
+        if n == 0 { return std.bytes.Bytes.into_vec(move out) }
+        let got = n.to_u64()
+        if out.len() + got > max { fail .TooLarge }
+        out.push_bytes(chunk.view_of()[0..got])
+    }
+}

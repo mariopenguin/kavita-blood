@@ -1,0 +1,17 @@
+/// Bindings to the two C libraries Blood has no replacement for: libarchive (RAR, 7z) and PDFium.
+Package {
+    name: "native"
+    src: "src"
+    caps: []
+    test_caps: [.Fs]
+    ffi: Ffi {
+        symbols: ["kn_*"]
+        linux: Link {
+            c_sources: ["csrc/archive.c", "csrc/pdf.c"]
+            include_dirs: ["csrc", "vendor/include"]
+            c_flags: ["-std=c17", "-Wall", "-Wextra"]
+            ld_flags: ["-L/usr/local/lib"]
+            libs: ["archive", "pdfium"]
+        }
+    }
+}

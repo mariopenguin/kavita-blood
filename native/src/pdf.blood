@@ -1,0 +1,68 @@
+/// PDF page counting and rendering through PDFium.
+///
+/// The document handle never leaves this file, so the input bytes always outlive it.
+namespace native
+
+const KN_PASSWORD: i32 = -2
+const MAX_SIDE: f64 = 8_192.0
+
+pub extern service PdfLib {
+    fn open(data: [u8], mut status: i32) -> u64 = "kn_pdf_open"
+    fn page_count(h: u64) -> i32 = "kn_pdf_page_count"
+    fn page_size(h: u64, page: i32, mut width: f64, mut height: f64) -> i32 = "kn_pdf_page_size"
+    fn render(h: u64, page: i32, width: i32, height: i32, mut out: [u8]) -> i32 = "kn_pdf_render"
+    fn close(h: u64) = "kn_pdf_close"
+}
+
+@derive(Eq, Show)
+pub enum PdfError {
+    Damaged,
+    /// Needs a password.
+    Locked,
+    /// The page number is past the end, or the page has no usable size.
+    BadPage,
+}
+
+/// Tightly packed RGBA, top row first.
+pub struct Raster {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub fn pdf_page_count(data: [u8]) -> u32 needs { PdfLib } fails { PdfError } {
+    let h = open_pdf(data)?
+    defer PdfLib.close(h)
+    let n = PdfLib.page_count(h)
+    if n < 0 { fail .Damaged }
+    n.to_u32()
+}
+
+/// Renders the zero-based `page` at `scale` pixels per point, shrunk to fit 8192 pixels a side.
+pub fn pdf_render(data: [u8], page: u32, scale: f64) -> Raster needs { PdfLib } fails { PdfError } {
+    let h = open_pdf(data)?
+    defer PdfLib.close(h)
+    if page.to_i64() >= PdfLib.page_count(h).to_i64() { fail .BadPage }
+    let index = page.to_i32()
+    let w: f64 = 0.0
+    let ht: f64 = 0.0
+    if PdfLib.page_size(h, index, mut w, mut ht) != KN_OK || !(w > 0.0 && ht > 0.0) { fail .BadPage }
+    let longest = if w > ht { w } else { ht }
+    let fit = if longest * scale > MAX_SIDE { MAX_SIDE / longest } else { scale }
+    let width = pixels(w * fit)
+    let height = pixels(ht * fit)
+    let rgba: Vec<u8> = Vec.filled(width.to_u64() * height.to_u64() * 4, 0u8)
+    let len = rgba.len()
+    if PdfLib.render(h, index, width.to_i32(), height.to_i32(), mut rgba.slice_mut(0, len)) != KN_OK { fail .BadPage }
+    Raster { width, height, rgba }
+}
+
+priv fn open_pdf(data: [u8]) -> u64 needs { PdfLib } fails { PdfError } {
+    let status: i32 = 0
+    let h = PdfLib.open(data, mut status)
+    if h != 0 { return h }
+    if status == KN_PASSWORD { fail .Locked }
+    fail .Damaged
+}
+
+priv fn pixels(x: f64) -> u32 { if x < 1.0 { 1 } else { x.to_u32() } }

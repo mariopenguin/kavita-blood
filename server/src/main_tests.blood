@@ -1,0 +1,18 @@
+namespace kavita
+
+test "health answers like Kavita" {
+    provide { Api } {
+        let res = http.call_exchange(http.TestReq.get("/api/health"))
+        assert res.status == 200
+        assert res.body_text()? == "Ok"
+        assert res.header("Content-Type") == .Some("text/plain; charset=utf-8")
+        assert res.header("X-Frame-Options") == .Some("SAMEORIGIN")
+        assert res.header("Content-Security-Policy") == .Some("frame-ancestors 'none';")
+    }
+}
+
+test "an unknown route is not found" {
+    provide { Api } {
+        assert http.call_exchange(http.TestReq.get("/api/nope")).status == 404
+    }
+}

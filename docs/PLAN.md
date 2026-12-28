@@ -28,7 +28,16 @@ Pruebas hechas el 2026-12-28 con Blood 0.0.25 en Linux x86-64:
 - [x] Verifica una contraseña guardada por Kavita, y rechaza una incorrecta.
 - [x] El Kavita original arranca en el entorno de desarrollo, así que sirve para comparar respuestas.
 
-Visto en el código o la documentación de Blood, pero **sin probar**: servidor HTTP, archivos con rangos, WebSocket, JWT HS512, imágenes, ZIP, vigilancia de carpetas y enlace con librerías en C.
+Añadido en la fase 0, con los tests en `native/` y `spikes/`:
+
+- [x] Servidor HTTP: `/api/health` es igual que en el original, cabeceras incluidas.
+- [x] Archivos con rangos (`206 Partial Content`). Se envían desde memoria, con un tope de 16 MiB por respuesta.
+- [x] JWT HS512: un token emitido por Kavita se acepta; uno caducado o con otra clave, no.
+- [x] Página de un CBZ convertida en miniatura WebP.
+- [x] CBR y CB7 con libarchive, y PDF con PDFium. Un archivo dañado da error sin tumbar el proceso.
+- [x] SignalR con el cliente oficial, usando SSE en vez de WebSocket.
+
+**Sin probar:** vigilancia de carpetas y archivos mayores de 16 MiB.
 
 ## Cómo trabajamos
 
@@ -40,33 +49,37 @@ Cada fase se divide en pasos pequeños. Cada paso sigue el mismo ciclo:
 4. Se compara con el original. Solo se ignoran valores que cambian siempre: fechas, tokens, claves e identificadores de traza.
 5. Se guarda en Git.
 
-**Al final de cada fase se para.** Mario la prueba y da el visto bueno antes de seguir. El detalle técnico de cada fase se escribe al empezarla, con lo aprendido en la anterior. Aquí solo está detallada la primera.
+**Las fases se encadenan sin parar**, salvo bloqueo o decisión que corresponda a Mario. El detalle técnico de cada fase se escribe al empezarla, con lo aprendido en la anterior. Aquí solo está detallada la primera.
 
 ## Estructura del código
 
 ```text
-package.blood          dependencias y permisos
-src/main.blood         arranque
-src/config/            appsettings.json y carpetas
-src/db/                esquema, datos iniciales y consultas por tabla
-src/auth/              contraseñas, tokens, claves API y permisos
-src/api/               una unidad por controlador de Kavita
-src/scanner/           nombres de archivo, escaneo y metadatos
-src/media/             ZIP, EPUB, PDF, RAR/7z e imágenes
-src/jobs/              cola y tareas programadas
-src/realtime/          SignalR
-tests/fixtures/        respuestas grabadas del Kavita original
-tools/compare/         comparador entre los dos servidores
+workspace.blood        versión de Blood y permisos
+server/src/            el servidor, con los tests junto a cada archivo
+  main.blood           arranque
+  config/              appsettings.json y carpetas
+  db/                  esquema, datos iniciales y consultas por tabla
+  auth/                contraseñas, tokens, claves API y permisos
+  api/                 una unidad por controlador de Kavita
+  scanner/             nombres de archivo, escaneo y metadatos
+  media/               ZIP, EPUB, PDF, RAR/7z e imágenes
+  jobs/                cola y tareas programadas
+  realtime/            SignalR
+native/                enlace con libarchive y PDFium
+spikes/                pruebas de viabilidad de la fase 0
+tests/data/            archivos de ejemplo
+tests/scenarios/       peticiones que se comparan con el original
+tools/                 instalación, Kavita de referencia y comparador
 ```
 
 ## Fases
 
 ### Fase 0. Cimientos
-- [ ] Proyecto Blood con licencia GPL-3.0, README y aviso de que deriva de Kavita.
-- [ ] Script que descarga y arranca el Kavita `v0.9.2` de referencia.
-- [ ] Comparador de respuestas entre los dos servidores.
-- [ ] Servidor HTTP mínimo con `GET /api/health`.
-- [ ] Pruebas cortas de lo no comprobado: WebSocket, archivos con rangos, JWT HS512, miniatura desde un ZIP y una llamada a libarchive y a PDFium.
+- [x] Proyecto Blood con licencia GPL-3.0, README y aviso de que deriva de Kavita.
+- [x] Script que descarga y arranca el Kavita `v0.9.2` de referencia.
+- [x] Comparador de respuestas entre los dos servidores.
+- [x] Servidor HTTP mínimo con `GET /api/health`.
+- [x] Pruebas cortas de lo no comprobado: SignalR, archivos con rangos, JWT HS512, miniatura desde un ZIP y una llamada a libarchive y a PDFium.
 
 **Terminada cuando:** `/api/health` responde igual que el original y cada prueba corta tiene resultado escrito. Si una falla, se corrige este plan antes de seguir.
 
@@ -187,6 +200,7 @@ Algunos controladores se adelantan en parte: la fase 2 necesita lo básico de St
 | El SQLite de Blood no admite todo (`WITH RECURSIVE`, `RIGHT JOIN`, comparaciones de texto propias) | Reescribir esas consultas. Las más difíciles son los filtros de la fase 7. |
 | No hemos visto un lector tolerante de HTML ni de CSS en Blood | Escribir uno pequeño en la fase 6. Es el mayor trozo de código nuevo. |
 | Blood solo genera WebP sin pérdida, y no AVIF | Portadas en PNG, JPEG o WebP sin pérdida. |
+| Un error interno de Blood (índice fuera de rango, desbordamiento) cierra **todo** el proceso, no solo la petición | Usar siempre las operaciones que devuelven error con datos de fuera, y reinicio automático en Docker. |
 | Un escaneo largo bloquea la web | Escanear en un hilo aparte desde la fase 3. |
 | Reconocimiento de nombres distinto | Portar los casos de prueba de Kavita, no solo el código. |
 | Enviar correo necesita TLS | Usar un servidor de correo local que lo reenvíe si TLS no es fiable. |
