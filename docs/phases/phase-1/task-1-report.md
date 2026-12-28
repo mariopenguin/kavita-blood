@@ -177,3 +177,10 @@ The server now builds in `.kavita-blood-starting.db`, so `kavita.db.new` is neve
 `kavita.db`, the temporary file is removed only when `file_id` says it is the same file. Red,
 `blood test server/src/db/open_tests.blood`: `picked=21 passed=19 failed=2` (the person's `kavita.db.new`
 was gone, and the leftover under the new name stayed). Green: full suite in `tools/step.sh`.
+
+### Item 3: backups dated in the future
+
+The new copy is compared with every backup, newest first, stopping at the first identical one (the
+size is checked before any byte is read). Red, `blood test server/src/db/startup_tests.blood`, the
+future-dated backup test failed because a start added a copy and pruned. Green: full suite in
+`tools/step.sh`.
