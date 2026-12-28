@@ -17,8 +17,9 @@ pub fn open_config(dir: str) -> Result<kavita.Settings, str> needs { std.sys.Fs,
     }
 }
 
-/// Leaves `<dir>/kavita.db` ready to serve from. A file that is already there is never written:
-/// it is judged through a copy, which stays in `<dir>/backups/` if it is accepted.
+/// Leaves `<dir>/kavita.db` ready to serve from. A file that is already there is judged through
+/// a copy, which stays in `<dir>/backups/` if it is accepted. Only then is the file written, and
+/// only in the settings rows that have gone out of date.
 priv fn prepare(dir: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { DbRefused } {
     let _ = prepare_within(dir, LOCK_WAIT_MS)?
 }
@@ -34,7 +35,10 @@ priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sy
         if std.sys.Fs.exists(db)? {
             let copy = back_up(db, backups)?
             prune(backups, copy)?
-            settings_in(dir)?
+            let settings = settings_in(dir)?
+            // Kavita stores its folders as absolute paths.
+            resync(db, copy, std.sys.Fs.resolve(dir)?, settings)?
+            settings
         } else {
             // SQLite would replay a leftover log into whatever takes the old file's name.
             for suffix in ["-wal", "-journal"] {

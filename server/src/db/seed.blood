@@ -73,20 +73,14 @@ priv fn seed_roles() needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.
 /// Keyed by Kavita's `ServerSettingKey`. Kavita Plus and OIDC are not served here, but
 /// Kavita expects their rows.
 priv fn seed_settings(root: str, settings: kavita.Settings, now: std.time.Timestamp) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
-    let cache = std.path.join(root, "cache")
-    let backups = std.path.join(root, "backups")
     let bookmarks = std.path.join(root, "bookmarks")
-    let port = "${settings.port}"
-    let cache_mb = "${settings.cache_mb}"
     let install_id = hex(std.sys.Random.bytes(4)?.view_of())
     // .NET's invariant culture form, which is what Kavita parses back.
     let installed = std.time.format_civil(std.time.utc(now), "%m/%d/%Y %H:%M:%S")
+    for (key, value) in synced_settings(root, settings) { put_setting(key, value)? }
     put_setting(0, "daily")?
-    put_setting(1, cache)?
     put_setting(2, "daily")?
     put_setting(3, "Debug")?
-    put_setting(4, port)?
-    put_setting(5, backups)?
     put_setting(6, "true")?
     put_setting(7, "true")?
     put_setting(9, "/")?
@@ -97,10 +91,8 @@ priv fn seed_settings(root: str, settings: kavita.Settings, now: std.time.Timest
     put_setting(17, "true")?
     put_setting(18, "30")?
     put_setting(20, "")?
-    put_setting(21, settings.ip_addresses)?
     put_setting(22, "PNG")?
     put_setting(23, "")?
-    put_setting(24, cache_mb)?
     put_setting(25, "30")?
     put_setting(26, "7")?
     put_setting(27, "1")?

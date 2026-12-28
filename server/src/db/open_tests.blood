@@ -125,6 +125,12 @@ test "rows still in the write-ahead log reach the backup" {
         let db = std.path.join(dir, "kavita.db")
         provide { sql.sqlite.Open(db, .{}) } {
             let _ = sql"UPDATE ServerSetting SET Value = 'from the log' WHERE Key = 20".exec()?
+            // The folder rows name `killed`, so that the start has no reason to write there.
+            let root = std.sys.Fs.resolve(killed)?
+            for (key, folder) in [(1i64, "cache"), (5i64, "backups")] {
+                let value = std.path.join(root, folder)
+                let _ = sql"UPDATE ServerSetting SET Value = $value WHERE Key = $key".exec()?
+            }
             for suffix in ["", "-wal"] {
                 let _ = std.sys.Fs.copy_file("$db$suffix", std.path.join(killed, "kavita.db$suffix"))?
             }

@@ -100,3 +100,108 @@ test "the backup just made is kept even when the clock went back, and a refusal 
         assert names(backups)? == before
     }
 }
+
+priv fn shown(value: bsqlite.OwnedVal) -> str {
+    match value {
+        .Null => "null",
+        .Int(n) => "$n",
+        .Real(r) => "$r",
+        .Text(bytes) => "'${std.text.from_utf8_slice(bytes.view_of()) ?? "?"}'",
+        .Blob(bytes) => "blob of ${bytes.len()}",
+    }
+}
+
+/// Every table's rows and every schema statement, one line each.
+priv fn content(db: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let conn = bsqlite.Database.open_rw(db)?
+    defer bsqlite.Database.close(move conn)
+    let out: Vec<str> = []
+    let tables: Vec<str> = []
+    let schema = conn.query("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")?
+    for index in 0..schema.len() {
+        let line = "schema:"
+        for column in 0..3u64 {
+            if schema.cell(index, column) is .Some(value) { line.push(" ${shown(value)}") }
+        }
+        out.push(line)
+        if out[out.len() - 1].starts_with("schema: 'table'") {
+            if schema.cell(index, 1) is .Some(.Text(name)) { tables.push((std.text.from_utf8_slice(name.view_of()) ?? "").clone()) }
+        }
+    }
+    for table in tables {
+        let rows = conn.query("SELECT * FROM \"$table\"")?
+        for index in 0..rows.len() {
+            let line = "$table:"
+            let column: u64 = 0
+            loop {
+                let .Some(value) = rows.cell(index, column) else { break }
+                line.push(" ${shown(value)}")
+                column += 1
+            }
+            out.push(line)
+        }
+    }
+    out
+}
+
+priv fn write_settings(dir: str, port: str, addresses: str, cache: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(std.path.join(dir, "appsettings.json"), "{\"TokenKey\":\"$OWN\",\"Port\":$port,\"IpAddresses\":\"$addresses\",\"Cache\":$cache}")?
+}
+
+test "the five rows that appsettings and the folder decide are brought up to date, and nothing else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let made_at = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(made_at)?
+        write_settings(dir, "5000", "", "75")?
+        assert started(dir) == "ok"
+        let db = std.path.join(dir, "kavita.db")
+        // As a database brought from another installation would have it.
+        provide { sql.sqlite.Open(db, .{}) } {
+            let _ = sql"UPDATE ServerSetting SET Value = '/elsewhere/cache' WHERE Key = 1".exec()?
+            let _ = sql"UPDATE ServerSetting SET Value = NULL, RowVersion = 7 WHERE Key = 5".exec()?
+        }
+        write_settings(dir, "6000", "10.0.0.1", "200")?
+        let before = content(db)?
+        assert started(dir) == "ok"
+        let after = content(db)?
+        assert after.len() == before.len()
+        let changed: Vec<str> = []
+        for index in 0..after.len() {
+            if after[index] != before[index] { changed.push(after[index].clone()) }
+        }
+        changed.sort()
+        let expected: Vec<str> = [
+            "ServerSetting: 1 1 '$dir/cache'",
+            "ServerSetting: 21 1 '10.0.0.1'",
+            "ServerSetting: 24 1 '200'",
+            "ServerSetting: 4 1 '6000'",
+            "ServerSetting: 5 8 '$dir/backups'",
+        ]
+        assert changed == expected
+    }
+}
+
+priv fn leave_without_a_log(db: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let conn = bsqlite.Database.open_rw(db)?
+    defer bsqlite.Database.close(move conn)
+    let _ = conn.query("PRAGMA journal_mode = DELETE")?
+}
+
+test "a database that already matches is not written at all" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        write_settings(dir, "5000", "", "75")?
+        assert started(dir) == "ok"
+        let db = std.path.join(dir, "kavita.db")
+        // Opening it for writing the way the server does would switch it back to a log.
+        leave_without_a_log(db)?
+        let before = read(db)?
+        assert started(dir) == "ok"
+        assert read(db)? == before
+        assert !std.sys.Fs.exists("$db-wal")?
+    }
+}
