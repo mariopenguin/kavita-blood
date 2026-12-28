@@ -184,3 +184,18 @@ The new copy is compared with every backup, newest first, stopping at the first 
 size is checked before any byte is read). Red, `blood test server/src/db/startup_tests.blood`, the
 future-dated backup test failed because a start added a copy and pruned. Green: full suite in
 `tools/step.sh`.
+
+### Every place in db/ that removes or replaces a file
+
+| Place | What | Only the server's own? |
+|---|---|---|
+| `backup.back_up`: `discard(copy)`, the copy itself | a backup name chosen this start | Was not quite: an orphan `-wal`, `-shm` or `-journal` at that name was overwritten or removed. Fixed: the name must be free with all four suffixes (red: the planted side file was gone). |
+| `backup.prune` | start-up backups and their side files | By name only (`kavita_YYYYMMDD_HHMMSS[_n].db`): a file a person gave exactly such a name counts as ours. |
+| `open.remove_second_name` | `.kavita-blood-starting.db` beside a database | Only when it is the same file. |
+| `open.create`: `discard(fresh)` | `.kavita-blood-starting.db` and side files, no database | A name of this server's own. |
+| `open.publish`: after the link, `discard(fresh)` | the same | Same. |
+| `open.publish`: rename fallback | `.kavita-blood-starting.db` onto `kavita.db` | Reached only when the hard link fails and `kavita.db` does not exist. On a filesystem without hard links, a process that ignores the lock (the original Kavita) could create it between the check and the rename. |
+| `resync` | rows of `kavita.db` | Writes in place, five rows, after the accepted backup. |
+
+A `kavita.db` that is a symlink to nowhere is refused and stays a link (test added; it already passed).
+`config.blood`, outside `db/`, replaces `appsettings.json` by design.

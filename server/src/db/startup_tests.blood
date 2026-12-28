@@ -343,3 +343,37 @@ test "a backup dated in the future does not push the older ones out" {
         assert names(backups)? == before
     }
 }
+
+test "a kavita.db that is a link to nowhere is not replaced" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let db = std.path.join(dir, "kavita.db")
+        // As when the drive the database is kept on is not mounted.
+        std.sys.Fs.symlink(std.path.join(dir, "not-mounted/kavita.db"), db)?
+        assert started(dir) != "ok"
+        assert std.sys.Fs.lstat(db)?.kind is .Symlink
+    }
+}
+
+test "a backup name is not taken while a side file of it is there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert started(dir) == "ok"
+        let backups = std.path.join(dir, "backups")
+        // Logs left without their database, under the names the next seconds would give.
+        let orphans: Vec<str> = []
+        let now = std.sys.Clock.wall()
+        for ahead in 0..30i64 {
+            let moment = std.time.Timestamp { ns: now.ns + ahead * 1_000_000_000 }
+            let name = "kavita_${std.time.format_civil(std.time.utc(moment), "%Y%m%d_%H%M%S")}.db-wal"
+            plant(backups, name)?
+            orphans.push(name)
+        }
+        assert started(dir) == "ok"
+        for name in orphans { assert std.sys.Fs.read_text(std.path.join(backups, name))? == "planted" }
+    }
+}
