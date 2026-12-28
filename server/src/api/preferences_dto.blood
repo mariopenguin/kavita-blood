@@ -99,14 +99,14 @@ pub struct Preferences {
     pub ani_list_scrobbling_enabled: bool,
     pub want_to_read_sync: bool,
     pub book_reader_highlight_slots: Vec<HighlightSlot>,
-    pub social_preferences: SocialPreferences,
-    pub opds_preferences: OpdsPreferences,
-    pub kobo_sync_preferences: KoboSyncPreferences,
+    pub social_preferences: Option<SocialPreferences>,
+    pub opds_preferences: Option<OpdsPreferences>,
+    pub kobo_sync_preferences: Option<KoboSyncPreferences>,
 }
 
 @derive(sql.Row)
 priv struct PreferencesRow {
-    theme_id: i64,
+    theme_id: Option<i64>,
     global_page_layout_mode: i64,
     blur_unread_summaries: bool,
     prompt_for_download_size: bool,
@@ -118,13 +118,13 @@ priv struct PreferencesRow {
     prompt_for_rereads_after: i64,
     on_deck_progress_days: i64,
     on_deck_update_days: i64,
-    custom_key_binds: str,
+    custom_key_binds: Option<str>,
     ani_list_scrobbling_enabled: bool,
     want_to_read_sync: bool,
-    book_reader_highlight_slots: str,
-    social_preferences: str,
-    opds_preferences: str,
-    kobo_sync_preferences: str,
+    book_reader_highlight_slots: Option<str>,
+    social_preferences: Option<str>,
+    opds_preferences: Option<str>,
+    kobo_sync_preferences: Option<str>,
 }
 
 @derive(sql.Row)
@@ -141,7 +141,8 @@ priv struct ThemeRow {
     compatible_version: Option<str>,
 }
 
-/// `None` for a user without a preferences row.
+/// `None` for a user without a preferences row. An existing database may hold `NULL` in the
+/// theme and in every structured column, and each has its own answer in the original.
 pub fn preferences_of(user_id: i64) -> Option<Preferences> needs { sql.Db } fails { sql.Error, std.json.Bad } {
     let found = sql"""
         SELECT ThemeId AS theme_id, GlobalPageLayoutMode AS global_page_layout_mode, BlurUnreadSummaries AS blur_unread_summaries,
@@ -155,14 +156,22 @@ pub fn preferences_of(user_id: i64) -> Option<Preferences> needs { sql.Db } fail
         FROM AppUserPreferences WHERE AppUserId = $user_id ORDER BY Id LIMIT 1
         """.query_opt<PreferencesRow>()?
     let .Some(row) = found else { return .None }
-    let slots: Vec<HighlightSlot> = std.json.decode(row.book_reader_highlight_slots)?
+    let slots: Vec<HighlightSlot> = std.json.decode(row.book_reader_highlight_slots.clone() ?? "[]")?
     for i in 0..slots.len() {
         slots[i].color.a = number_text(slots[i].color.a)?
     }
-    let kobo: KoboSyncPreferences = std.json.decode(row.kobo_sync_preferences)?
-    kobo.has_managed_collection = kobo.managed_collection > 0
+    let social: Option<SocialPreferences> = .None
+    if row.social_preferences is .Some(stored) { social = .Some(std.json.decode(stored)?) }
+    let opds: Option<OpdsPreferences> = .None
+    if row.opds_preferences is .Some(stored) { opds = .Some(std.json.decode(stored)?) }
+    let kobo: Option<KoboSyncPreferences> = .None
+    if row.kobo_sync_preferences is .Some(stored) {
+        let found: KoboSyncPreferences = std.json.decode(stored)?
+        found.has_managed_collection = found.managed_collection > 0
+        kobo = .Some(move found)
+    }
     .Some(Preferences {
-        theme: theme_or_default(row.theme_id)?,
+        theme: chosen_theme(row.theme_id)?,
         global_page_layout_mode: row.global_page_layout_mode,
         blur_unread_summaries: row.blur_unread_summaries,
         prompt_for_download_size: row.prompt_for_download_size,
@@ -174,12 +183,12 @@ pub fn preferences_of(user_id: i64) -> Option<Preferences> needs { sql.Db } fail
         prompt_for_rereads_after: row.prompt_for_rereads_after,
         on_deck_progress_days: row.on_deck_progress_days,
         on_deck_update_days: row.on_deck_update_days,
-        custom_key_binds: std.json.decode(row.custom_key_binds)?,
+        custom_key_binds: std.json.decode(row.custom_key_binds.clone() ?? "{}")?,
         ani_list_scrobbling_enabled: row.ani_list_scrobbling_enabled,
         want_to_read_sync: row.want_to_read_sync,
         book_reader_highlight_slots: move slots,
-        social_preferences: std.json.decode(row.social_preferences)?,
-        opds_preferences: std.json.decode(row.opds_preferences)?,
+        social_preferences: move social,
+        opds_preferences: move opds,
         kobo_sync_preferences: move kobo,
     })
 }
@@ -190,6 +199,14 @@ priv fn number_text(raw: str) -> str fails { std.json.Bad } {
     let text = "$value"
     if text.ends_with(".0") { return text[0..text.len() - 2].clone() }
     text
+}
+
+/// A user who never chose a theme is sent the default one with `0` for its id.
+priv fn chosen_theme(id: Option<i64>) -> Option<Theme> needs { sql.Db } fails { sql.Error } {
+    if id is .Some(chosen) { return theme_or_default(chosen)? }
+    let .Some(theme) = theme_or_default(0)? else { return .None }
+    theme.id = 0
+    .Some(move theme)
 }
 
 /// The chosen theme, or the default one when it has been removed.

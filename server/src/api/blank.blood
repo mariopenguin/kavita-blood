@@ -1,0 +1,12 @@
+/// What the original takes for a missing value.
+namespace kavita.api
+
+/// Whether there is nothing but white space, or nothing at all, as .NET's
+/// `string.IsNullOrWhiteSpace` judges it. `std.text.is_whitespace` knows the same characters as
+/// its `char.IsWhiteSpace`.
+pub fn is_blank(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_whitespace(std.text.Char(c)) { return false }
+    }
+    true
+}

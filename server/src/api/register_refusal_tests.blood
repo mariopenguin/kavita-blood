@@ -1,0 +1,64 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv const REGISTER_FAILED: str = "400 text/plain; charset=utf-8 Something went wrong when registering user"
+
+priv fn rows_of_users() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT (SELECT count(*) FROM AspNetUsers) + (SELECT count(*) FROM AspNetUserRoles) + (SELECT count(*) FROM AppUserPreferences)
+            + (SELECT count(*) FROM AppUserAuthKey) + (SELECT count(*) FROM AppUserDashboardStream)
+            + (SELECT count(*) FROM AppUserSideNavStream) + (SELECT count(*) FROM AppUserReadingProfiles)
+        """.scalar<i64>()?
+}
+
+test "a name or a password of white space only is missing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let no_user = problem_400(r#"{"Username":["The Username field is required."]}"#)
+            let no_password = problem_400(r#"{"Password":["The Password field is required."]}"#)
+            for blank in ["\u{A0}", "\u{85}", "\u{2003}", "\u{0B}", "\u{0C}"] {
+                assert said(register_body(named("bob", blank.repeat(8))))? == no_password
+                assert said(register_body(named(blank.repeat(8), "Passw0rd!")))? == no_user
+            }
+            assert rows_of_users()? == 0
+            // One visible character is enough.
+            assert register_body(named("bob", "\u{A0}\u{2003}\u{0B}x\u{0C}\u{85}")).status == 200
+        }
+    }
+}
+
+test "a registration that would make no admin leaves nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let _ = sql"DELETE FROM AspNetRoles WHERE NormalizedName = 'ADMIN'".exec()?
+            assert said(register_body(named("bob", "Passw0rd!")))? == REGISTER_FAILED
+            assert rows_of_users()? == 0
+            assert std.sys.Stdio.CaptureControl.stderr_text()? == "POST /api/account/register: database Error.NotFound\n"
+        }
+    }
+}
+
+test "a failure while registering is answered as the original answers it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("register")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Stdio.Capture, sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            sql.exec_script("DROP TABLE AppUserReadingProfiles")?
+            assert said(register_body(named("secretname", "Passw0rd!")))? == REGISTER_FAILED
+            assert sql"SELECT count(*) FROM AspNetUsers".scalar<i64>()? == 0
+            let logged = std.sys.Stdio.CaptureControl.stderr_text()?
+            assert logged.starts_with("POST /api/account/register: database Error.")
+            assert !logged.contains("secretname") && !logged.contains("Passw0rd")
+        }
+    }
+}

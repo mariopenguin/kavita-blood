@@ -113,7 +113,8 @@ priv fn number_end(src: [u8], from: u64) -> u64 fails { JsonFault } {
 priv fn word_end(src: [u8], from: u64, word: str) -> u64 fails { JsonFault } {
     for i in 0..word.len() {
         if byte_at(src, from + i) != word.byte(i) {
-            let seen = std.text.from_utf8_lossy(src[from..std.num.min(from + i + 1, src.len())])
+            // The library quotes everything from the literal on.
+            let seen = std.text.from_utf8_lossy(src[from..src.len()])
             fail fault("'$seen' is an invalid JSON literal. Expected the literal '$word'.", from + i)
         }
     }
