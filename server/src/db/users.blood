@@ -1,0 +1,61 @@
+/// Reading people and their roles.
+namespace kavita.db
+
+/// The part of an `AspNetUsers` row that signing in and describing a user need.
+@derive(sql.Row)
+pub struct UserRow {
+    pub id: i64,
+    pub user_name: str,
+    pub email: Option<str>,
+    pub password_hash: Option<str>,
+    pub security_stamp: Option<str>,
+    pub concurrency_stamp: Option<str>,
+    pub row_version: i64,
+    pub email_confirmed: bool,
+    pub lockout_enabled: bool,
+    pub lockout_end: Option<str>,
+    pub access_failed_count: i64,
+    pub age_restriction: i64,
+    pub age_restriction_include_unknowns: bool,
+    pub identity_provider: i64,
+    pub oidc_id: Option<str>,
+    pub cover_image: Option<str>,
+    pub created: str,
+    pub created_utc: str,
+}
+
+priv const SELECT_USER: str = """
+    SELECT Id AS id, COALESCE(UserName, '') AS user_name, Email AS email, PasswordHash AS password_hash,
+        SecurityStamp AS security_stamp, ConcurrencyStamp AS concurrency_stamp, RowVersion AS row_version,
+        EmailConfirmed AS email_confirmed, LockoutEnabled AS lockout_enabled, LockoutEnd AS lockout_end,
+        AccessFailedCount AS access_failed_count, AgeRestriction AS age_restriction,
+        AgeRestrictionIncludeUnknowns AS age_restriction_include_unknowns, IdentityProvider AS identity_provider,
+        OidcId AS oidc_id, CoverImage AS cover_image, Created AS created, CreatedUtc AS created_utc
+    FROM AspNetUsers
+    """
+
+pub fn user_by_name(name: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    let wanted = normalized(name)
+    sql"${sql.unsafe_raw(SELECT_USER)} WHERE NormalizedUserName = $wanted".query_opt<UserRow>()?
+}
+
+/// Nothing keeps two users from sharing an e-mail, so the oldest one answers.
+pub fn user_by_email(email: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    let wanted = normalized(email)
+    sql"${sql.unsafe_raw(SELECT_USER)} WHERE NormalizedEmail = $wanted ORDER BY Id LIMIT 1".query_opt<UserRow>()?
+}
+
+pub fn user_by_id(id: i64) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    sql"${sql.unsafe_raw(SELECT_USER)} WHERE Id = $id".query_opt<UserRow>()?
+}
+
+@derive(sql.Row)
+priv struct RoleName { name: str }
+
+pub fn roles_of(user_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let roles: Vec<str> = []
+    for row in sql"SELECT r.Name AS name FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE ur.UserId = $user_id AND r.Name IS NOT NULL ORDER BY r.Id".query_as<RoleName>()? {
+        roles.push(row.name.clone())
+    }
+    roles
+}
