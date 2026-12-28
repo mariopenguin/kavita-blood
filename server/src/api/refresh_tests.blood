@@ -1,0 +1,137 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv const INVALID: str = "401 application/json; charset=utf-8 {\"message\":\"Invalid token\"}"
+
+priv struct Held {
+    token: str,
+    refresh: str,
+}
+
+priv fn held(res: http.TestRes) -> Held fails { std.Malformed, std.json.Bad } {
+    let text = res.body_text()?
+    let root = std.json.Cursor.new(text)
+    Held { token: root.field("token")?.as_str()?, refresh: root.field("refreshToken")?.as_str()? }
+}
+
+priv fn renew_body(token: str, refresh: str) -> str {
+    "{\"token\":${std.json.encode(token)},\"refreshToken\":${std.json.encode(refresh)}}"
+}
+
+priv fn renew(body: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/api/account/refresh-token").header("Content-Type", "application/json").body_text(body))
+}
+
+priv fn account_again(token: str, cookie: str) -> http.TestRes needs { http.Exchange } {
+    let request = http.TestReq.get("/api/account/refresh-account").header("Authorization", "Bearer $token")
+    if cookie.is_empty() { return http.call_exchange(request) }
+    http.call_exchange(request.header("Cookie", cookie))
+}
+
+priv fn stored_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $user".scalar<str>()?
+}
+
+/// A token as the server would have issued `days` ago, with `stamp` or else the user's own.
+priv fn aged_token(user: i64, days: i64, stamp: Option<str>) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error, kavita.auth.TokenError } {
+    let current = sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $user".scalar<str>()?
+    let roles: Vec<str> = ["Login"]
+    let session = kavita.auth.Session { user_id: user, username: "Kim", stamp: stamp.clone() ?? current, roles }
+    kavita.auth.issue(session, settings().token_key, std.sys.Clock.wall().ns / 1_000_000_000 - days * 86_400)?
+}
+
+test "a refresh token renews an expired session once" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let first = held(login_body(named("Kim", "Passw0rd!")))?
+            let expired = aged_token(kim, 10, .None)?
+            assert account_again(expired, "").status == 401
+
+            let res = renew(renew_body(expired, first.refresh))
+            assert res.status == 200 && res.header("Content-Type") == .Some("application/json; charset=utf-8")
+            assert res.body_text()?.starts_with("{\"token\":\"eyJ")
+            let second = held(res)?
+            assert second.refresh != first.refresh
+            assert account_again(second.token, ".AspNetCore.Cookies=x").status == 200
+
+            assert said(renew(renew_body(expired, first.refresh)))? == INVALID
+            assert said(renew(renew_body(second.token, first.refresh)))? == INVALID
+            // Names are read in any casing.
+            assert renew("{\"Token\":\"${second.token}\",\"REFRESHTOKEN\":\"${second.refresh}\"}").status == 200
+        }
+    }
+}
+
+test "every refusal to renew looks the same and leaves the refresh token" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let mine = held(login_body(named("Kim", "Passw0rd!")))?
+            let stored = stored_of(kim)?
+            let good = renew_body(mine.token, mine.refresh)
+
+            for body in ["{}", r#"{"token":null,"refreshToken":null}"#, r#"{"token":"","refreshToken":""}"#, r#"{"token":"a.b.c","refreshToken":"x"}"#] {
+                assert said(renew(body))? == INVALID
+            }
+            assert said(renew(renew_body(mine.token, "x")))? == INVALID
+            assert said(renew(renew_body("x", mine.refresh)))? == INVALID
+            assert said(renew(renew_body(aged_token(kim, 0, .Some("OLDSTAMP"))?, mine.refresh)))? == INVALID
+            assert said(renew(renew_body(aged_token(kim + 1, 0, .Some("OLDSTAMP")) ?? "", mine.refresh)))? == INVALID
+
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnd = '2999-01-01 00:00:00+00:00' WHERE Id = $kim".exec()?
+            assert said(renew(good))? == INVALID
+            let _ = sql"UPDATE AspNetUsers SET LockoutEnd = NULL WHERE Id = $kim".exec()?
+
+            let _ = sql"DELETE FROM AspNetUserRoles WHERE UserId = $kim".exec()?
+            assert said(renew(good))? == INVALID
+            let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) SELECT $kim, Id FROM AspNetRoles WHERE Name = 'Login'".exec()?
+
+            assert stored_of(kim)? == stored
+            assert renew(good).status == 200
+
+            assert said(renew(""))?.starts_with("400 application/problem+json")
+            assert said(renew(r#"{"token":1}"#))?.starts_with("400 application/problem+json")
+        }
+    }
+}
+
+test "refresh-account answers a signed-in user with new tokens" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let first = held(login_body(named("Kim", "Passw0rd!")))?
+            let res = account_again(first.token, "")
+            let text = res.body_text()?
+            assert res.status == 200 && res.header("Content-Type") == .Some("application/json; charset=utf-8")
+            assert text.starts_with(r#"{"id":1,"oidcId":null,"username":"Kim","#)
+            let second = held(res)?
+            assert second.refresh != first.refresh
+            assert said(renew(renew_body(first.token, first.refresh)))? == INVALID
+            assert renew(renew_body(second.token, second.refresh)).status == 200
+
+            // With the single sign-on cookie the original sends no tokens, and keeps the one stored.
+            let stored = stored_of(kim)?
+            let res = account_again(first.token, "a=1; .AspNetCore.Cookies=x")
+            assert res.status == 200 && res.body_text()?.contains(r#""token":null,"refreshToken":null"#)
+            assert stored_of(kim)? == stored
+
+            assert http.call_exchange(http.TestReq.get("/api/account/refresh-account")).status == 401
+        }
+    }
+}

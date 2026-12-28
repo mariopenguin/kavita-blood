@@ -3,6 +3,16 @@
 namespace kavita.api
 
 pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let token = access_token(user, token_key)?
+    let refresh_token = kavita.auth.new_refresh_token() catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
+    account_json(user, .Some(Tokens { token, refresh_token }), form)?
+}
+
+/// An access token for `user`, with the roles and the stamp the database has now.
+priv fn access_token(user: kavita.db.UserRow, token_key: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error, Failed } {
     let session = kavita.auth.Session {
         user_id: user.id,
         username: user.user_name.clone(),
@@ -12,11 +22,11 @@ pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -
     let token = kavita.auth.issue(session, token_key, unix_now()) catch {
         _ => fail failed("the token key cannot sign"),
     }
-    let refresh_token = kavita.auth.new_refresh_token() catch {
-        std.os.Errno { .. } => fail failed("no random bytes"),
-    }
-    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
-    let dto = user_dto(user, .Some(Tokens { token, refresh_token }), form) catch {
+    token
+}
+
+priv fn account_json(user: kavita.db.UserRow, tokens: Option<Tokens>, form: DateForm) -> http.Response needs { sql.Db } fails { sql.Error, Failed } {
+    let dto = user_dto(user, tokens, form) catch {
         std.json.Bad => fail failed("damaged preferences"),
         e => fail e,
     }

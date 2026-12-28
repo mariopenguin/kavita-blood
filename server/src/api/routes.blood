@@ -22,6 +22,8 @@ pub enum Action {
     AdminExists,
     Register,
     Login,
+    RefreshToken,
+    RefreshAccount,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -56,6 +58,8 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/admin/exists", .Anyone, .AdminExists),
         route(.Post, "/api/account/register", .Anyone, .Register),
         route(.Post, "/api/account/login", .Anyone, .Login),
+        route(.Post, "/api/account/refresh-token", .Anyone, .RefreshToken),
+        route(.Get, "/api/account/refresh-account", .SignedIn, .RefreshAccount),
     ]
 }
 
@@ -146,13 +150,15 @@ priv fn answer_route(access: Access, action: Action, params: Vec<str>, req: http
 /// and `req.param` does not see them. They are still percent-encoded as they were sent, so a
 /// handler that takes free text from one must percent-decode it first. Handlers live in files of
 /// their own; one that needs a service adds it here and to `respond`.
-priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error } {
+priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http.Request, token_key: str, name: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio, kavita.auth.PasswordCheck } fails { sql.Error } {
     try {
         match action {
             .Health => text(200, "Ok"),
             .AdminExists => admin_exists_answer()?,
             .Register => register_answer(req, token_key)?,
             .Login => login_answer(req, token_key)?,
+            .RefreshToken => refresh_token_answer(req, token_key)?,
+            .RefreshAccount => refresh_account_answer(req, caller_id(caller)?, token_key)?,
         }
     } catch {
         Failed { what } => {
@@ -160,6 +166,14 @@ priv fn run(action: Action, _caller: Option<Caller>, _params: Vec<str>, req: htt
             http.Response.empty(500)
         },
         e => fail e,
+    }
+}
+
+/// Who is calling a route that is not `Anyone`, where `answer_route` always passes a caller.
+priv fn caller_id(caller: Option<Caller>) -> i64 fails { Failed } {
+    match caller {
+        .Some(found) => found.user_id,
+        .None => fail failed("no caller on a signed-in route"),
     }
 }
 

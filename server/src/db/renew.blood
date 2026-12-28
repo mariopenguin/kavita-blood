@@ -1,0 +1,25 @@
+/// What a refresh token is accepted against.
+namespace kavita.db
+
+/// The user whose session may go on: one who still exists, may sign in, is not locked, still has
+/// the security stamp `stamp`, and whose refresh token `presented` is. Only then is that token
+/// replaced by `replacement`. All of it is judged in the transaction that replaces it.
+pub fn renew_session(user_id: i64, stamp_claimed: str, presented: str, replacement: str, at: std.time.Timestamp) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<UserRow> {
+        provide { sql.InTx(tx.id()) } {
+            match user_by_id(user_id)? {
+                .None => .None,
+                .Some(user) => {
+                    let roles = roles_of(user_id)?
+                    let may_sign_in = roles.contains("Admin") || roles.contains("Login")
+                    let same_stamp = user.security_stamp is .Some(_) && std.crypto.ct_eq(user.security_stamp.clone() ?? "", stamp_claimed)
+                    if may_sign_in && same_stamp && !is_locked(user, stamp(at)) && use_refresh_token(user_id, presented, replacement, at.ns / 1_000_000_000)? {
+                        .Some(move user)
+                    } else {
+                        .None
+                    }
+                },
+            }
+        }
+    })?
+}
