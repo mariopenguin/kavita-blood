@@ -14,8 +14,9 @@ priv fn synced_settings(root: str, settings: kavita.Settings) -> Vec<(i64, str)>
     ]
 }
 
-/// Brings those rows of `db` up to date. `copy`, its accepted backup, says whether any is out of
-/// date, so that a database with nothing to change is never opened for writing.
+/// Brings those rows of `db` up to date. `copy`, the accepted copy this start made of it, says
+/// whether any is out of date, so that a database with nothing to change is never opened for
+/// writing.
 priv fn resync(db: str, copy: str, root: str, settings: kavita.Settings) needs { std.sys.Fs, std.sys.Clock } fails { DbRefused } {
     let wanted = synced_settings(root, settings)
     let current = match try up_to_date(copy, wanted) {

@@ -199,3 +199,26 @@ future-dated backup test failed because a start added a copy and pruned. Green: 
 
 A `kavita.db` that is a symlink to nowhere is refused and stays a link (test added; it already passed).
 `config.blood`, outside `db/`, replaces `appsettings.json` by design.
+
+## Fix round 4 (step 1.13)
+
+A start whose database matched an older backup discarded the new copy and then read the settings rows
+from the older one, opened read-write. A backup owned by another user or write-protected stopped every
+start. The rows are now read from this start's own copy, which is discarded when the start ends,
+successful or not, if an older one already held the same. Comparing opens older backups read-only, and
+nothing opens them for writing.
+
+- Red, `blood test server/src/db/startup_tests.blood` with a layer that refuses to open an older backup
+  other than to read it: `picked=14 passed=11 failed=3` (the write-protected backup, the older backup
+  and its `-shm` left as they were, the resync).
+- Green, `blood test server/src/db/startup_tests.blood server/src/db/open_tests.blood`:
+  `picked=35 passed=35 failed=0`; `blood check` ok; `tools/step.sh` ran the full suite before committing.
+- Real run: `blood build kavita.main`, run as `nobody` (with `CAP_DAC_READ_SEARCH` only to reach the
+  folder) on port 5011. Two starts to make a backup, which was then given to root with mode 0644; two
+  more starts both listened, and the backup stayed the only one, byte for byte.
+
+One more row for the table of step 1.11, an indirect removal:
+
+| Place | What | Only the server's own? |
+|---|---|---|
+| `resync.up_to_date`: `bsqlite.Database.open_rw` | opening a backup read-write can fold in and remove its side files | Closed by this fix: only this start's own copy is opened. |

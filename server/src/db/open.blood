@@ -39,9 +39,10 @@ priv fn prepare_within(dir: str, wait_ms: i64) -> kavita.Settings needs { std.sy
         if std.sys.Fs.exists(db)? {
             remove_second_name(db, std.path.join(dir, STARTING_FILE))?
             let backup = back_up(db, backups)?
+            defer discard_repeat(backup)
             let settings = settings_in(dir)?
             // Kavita stores its folders as absolute paths.
-            resync(db, backup.path, std.sys.Fs.resolve(dir)?, settings)?
+            resync(db, backup.copy, std.sys.Fs.resolve(dir)?, settings)?
             // Last, so that a start that fails takes nothing older away.
             if backup.added { prune(backups, backup.path)? }
             settings
