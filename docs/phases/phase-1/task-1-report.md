@@ -66,3 +66,70 @@ Green, final:
 - Lint flags `let _ = try ..` and empty catch arms; `x() ?? ()` passes.
 - `sql.exec_script` accepts a script with its own BEGIN/COMMIT; inside `sql.tx_write` call helpers under
   `provide { sql.InTx(tx.id()) }`.
+
+## Fix round (branch task-1-fixes, worktree kavita-blood-worktrees/task-1)
+
+Commits:
+
+- `51cb5b2` items 1-5 and the IpAddresses check (it was already in when the request for separate commits arrived).
+- `cb996f4` item 6, pruning.
+- `49c71d7` item 7, resync.
+
+`blood check`, `blood test` and `blood lint` were run in full before each. At the last commit: check ok;
+test `picked=102 executed=65 passed=102 failed=0 refused=0 cached=37`; lint shows the same output as at
+`51cb5b2`; `blood build` ok. A worktree has no `native/vendor`, and Blood refuses a symlinked one, so a
+copy was used for the runs and removed afterwards.
+
+### Evidence per item (tests seen failing first, then passing)
+
+1. Publication: an explicit truncating checkpoint whose result is checked; `publish` refuses a leftover
+   `-wal` or `-journal`, runs the acceptance check, syncs, then hard-links (never replaces). Tests "a new
+   file is published only if it is whole..." and "a checkpoint that did not finish...". The checkpoint
+   failure is simulated on the status value, not provoked in SQLite.
+2. Backup: the log header (or size and time of database and journal) is compared before and after the
+   copy; 5 tries, 200 ms apart, then `InUse`. Test "a database that changes while it is copied..." uses a
+   layer that edits the source during the copy; red run: `"accepted" != "in use"`.
+3. Two first starts: lock on `<dir>/.kavita.db.lock` for the whole preparation, 10 s wait, existence
+   checked under it. Test "a second start on a folder being prepared...". Two real processes started
+   together on an empty folder: one database, one backup, the second then failed only on the port.
+4. `std.sys.Fs.write`: new file 0600, existing permissions kept. Test on 0600 and 0640.
+5. BOM, `BadPort`, `BadKey`, `BadAddresses`, symlinked settings file, `Full` / `TooLarge` / `Damaged`
+   apart, leftover log named, backup synced: one test each. `sql` reports damage, a full disk and limits
+   as one error, so the acceptance check now asks `bsqlite` directly (new direct dependency).
+6. Pruning: 10 kept counting the new one, which survives a clock set back; only exact names; a refused
+   database prunes nothing. Tests in `db/startup_tests.blood`.
+7. Resync: the accepted backup is read first, so a matching database is never opened for writing (tested
+   byte for byte with a database in rollback-journal mode); otherwise one `sql.tx_write`, `RowVersion`
+   bumped as Kavita does. The test compares every schema statement and row. On a copy of the original's
+   fresh database only rows 1, 4, 5 and 21 changed; the reference file's hash was unchanged.
+
+One earlier test fixture changed: "rows still in the write-ahead log..." now gives the copied database
+folder rows that match its new folder, so that its byte-for-byte assertions still hold.
+
+### What Task 3b must do in main.blood
+
+My only edit there: the `try { start(dir)? } catch {...}` block and `priv fn start` are gone, replaced by
+
+```blood
+let settings = match kavita.db.open_config(dir) {
+    .Ok(settings) => settings,
+    .Err(message) => {
+        std.sys.Stdio.eprintln(message)
+        return 1
+    }
+}
+let port = settings.port
+```
+
+- Keep that shape. `open_config` returns the messages for every `DbRefused` and `SettingsRefused`; main
+  should not call `load_settings` itself, and `kavita.db.prepare` is now private.
+- `server/package.blood` gained `Dep { name: "bsqlite", ... }`, `workspace.blood` lost the
+  `sql.sqlite -> bsqlite` grant (Blood refuses both at once), and `package.lock` changed by one line.
+- Not done here, as it is main's: a server that loses the race for the port ends with
+  `blood failure: std.sys.IoError`, not a readable message.
+
+### Concerns
+
+- As the original does, a start now writes `IpAddresses` as `''` when appsettings.json has none, and
+  resets the backup folder row to `<config>/backups`.
+- On a filesystem without hard links, publication falls back to a rename, guarded only by the lock.

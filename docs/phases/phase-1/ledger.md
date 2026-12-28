@@ -60,3 +60,4 @@ Task 3b: fix round 1 done (994e8c0), 113/113 tests; scoped re-review next.
 User instruction: the session may stop for lack of quota and resume hours later. So: small steps, state saved on GitHub at every step, progress in docs/PROGRESS.md. From Task 4 on, one agent gets one or a few numbered steps and runs tools/step.sh after each.
 Ruling: steps are merged into the development branch before review, so that nothing is lost; main moves only when no reviewed-pending work is in what it would receive.
 Ruling: this ledger, briefs and reports now live in docs/phases/phase-1/ (the .superpowers path is a link); review diffs stay out of git.
+User instruction: check the quota every 10 minutes and stop when 10 % of the 5-hour window is left. Rule written in docs/PROGRESS.md, section "Cuota". Ruling: the weekly window follows the same rule, and nothing new starts from 80 % — several agents can spend a lot between two checks — wastes some quota if wrong.

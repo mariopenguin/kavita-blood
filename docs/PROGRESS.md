@@ -19,6 +19,15 @@ Este archivo dice qué está hecho y qué toca. Cualquier sesión nueva puede se
 4. Leer este archivo y `docs/phases/phase-1/ledger.md` (decisiones tomadas). Las reglas técnicas están en `docs/phases/phase-1/plan.md`.
 5. Seguir por el primer paso sin marcar. Si había un agente a medias, se repite ese paso desde el último commit.
 
+## Cuota
+
+Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minutos, y también cada vez que termina un agente.
+
+- **Dónde:** el último `rate_limit_event` de la sesión, campo `unifiedWindows`: `five_hour` y `seven_day`, con `utilization` (de 0 a 1) y `resetsAt`. Si `resetsAt` ya ha pasado, esa ventana está renovada.
+- **Desde el 80 %** de cualquiera de las dos: no se empieza ningún paso nuevo; los que están en marcha terminan y se guardan.
+- **Al 90 %:** los agentes guardan lo que tengan y se paran. Se apunta aquí dónde se quedó, se guarda en GitHub y se programa la reanudación para cuando se renueve.
+- Sin datos recientes, se trabaja con un solo agente a la vez.
+
 ## Fase 0. Cimientos: hecha, en `main`
 
 ## Fase 1. Base de datos, usuarios y login
