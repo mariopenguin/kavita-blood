@@ -304,3 +304,64 @@ test "no value of a forgotten password ends the server or gets anything" {
         }
     }
 }
+
+test "an invitation sent again replaces the link, and a user with a password gets no way to set one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("resend")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin = invite_setup()?
+            let resend = "/api/account/resend-confirmation-email"
+            let first = invited(admin, "new@x.org")?
+            let res = post_as("$resend?userId=2", admin, "")
+            assert res.body_text()?.starts_with("{\"emailLink\":\"http://books:5000/registration/confirm-email?token=i.2.")
+            assert res.body_text()?.ends_with("&email=new%40x.org\",\"emailSent\":false,\"invalidEmail\":false}")
+            assert line(confirm("new@x.org", first, "Passw0rd!", "new"))? == "400 Invalid email confirmation"
+            assert line(post_as("$resend?userId=1", admin, ""))? == "400 User is already confirmed"
+            assert line(post_as("$resend?userId=9", admin, ""))? == "400 User does not exist"
+            assert line(post_as(resend, "", ""))? == "401 "
+
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = 'hash', Email = 'noat' WHERE Id = 2".exec()?
+            let again = post_as("$resend?userId=2", admin, "")
+            assert again.body_text()?.starts_with("{\"emailLink\":\"http://books:5000/registration/confirm-email-update?token=e.2.")
+            assert again.body_text()?.ends_with("&email=noat\",\"emailSent\":true,\"invalidEmail\":true}")
+            let token = kavita.db.link_token_of(2)?
+            assert line(confirm("noat", token, "Passw0rd!", "new"))? == "400 Invalid email confirmation"
+
+            let _ = sql"UPDATE AspNetUsers SET OidcId = 'sub' WHERE Id = 1".exec()?
+            assert line(post_as("/api/account/clear-oidc-link", admin, ""))? == "200 "
+            assert sql"SELECT count(*) FROM AspNetUsers WHERE OidcId IS NOT NULL".scalar<i64>()? == 0
+        }
+    }
+}
+
+test "no value of a resend or of an unlinking ends the server" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hostile")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin = invite_setup()?
+            let _ = invited(admin, "new@x.org")?
+            let path = "/api/account/resend-confirmation-email?userId="
+            for value in ["é", "é@é", "%FF", "%", "", "9".repeat(20_000)] {
+                let status = post_as("$path$value", admin, "").status
+                assert status == 400 || status == 414
+            }
+            // The headers a link is made of.
+            let headers = http.TestReq.post("${path}2").bearer(admin).header("X-Forwarded-Host", "é").header("X-Forwarded-Proto", "é".repeat(2_000))
+            assert http.call_exchange(headers).status == 200
+            // What a stored address holds is escaped into the link.
+            let _ = sql"UPDATE AspNetUsers SET Email = 'é@é' WHERE Id = 2".exec()?
+            let res = post_as("${path}2", admin, "")
+            assert res.body_text()?.ends_with("&email=%c3%a9%40%c3%a9\",\"emailSent\":false,\"invalidEmail\":false}")
+            let long = "é".repeat(70_000)
+            let _ = sql"UPDATE AspNetUsers SET Email = $long WHERE Id = 2".exec()?
+            assert post_as("${path}2", admin, "").status == 200
+            assert raw_post("/api/account/clear-oidc-link", "", "") == 401
+        }
+    }
+}

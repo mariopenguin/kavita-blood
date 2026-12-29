@@ -38,3 +38,15 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
 - Deviation (brief): the first admin and the only confirmed admin are refused, `400`
   "Could not delete the user" (`generic-user-delete`). The original lets the first admin delete
   themselves.
+
+## 6.4 Roles, libraries and the rest of an account
+- `POST /api/account/update` (`api/users_update.blood`, `api/users_body.blood`,
+  `db/users_update.blood`). One write transaction; every judgement comes before the first write.
+- Followed: the order of the judgements; the stamp is renewed only when the admin role is taken
+  away or the new roles hold neither Admin nor Login; a non-admin's libraries are all removed and
+  given anew at the end of the side bar; `libraries: null` takes all; `roles: null` is a `500`,
+  as is a non-admin without an age restriction.
+- Deviations: the only confirmed admin cannot lose the role (`generic-user-update`); a refused or
+  `500` request changes nothing (the original has by then removed all roles for an unknown role,
+  and keeps a new identity provider after a later refusal); `"admin"` is the admin role (the
+  original gives the role but treats the account as not an admin).

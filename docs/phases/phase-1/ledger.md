@@ -126,3 +126,7 @@ Ruling: forwarded headers are believed from any address, since Blood 0.0.25 give
 Deferred minors: no limit on key names (as the original), repeated authKeyId in 400 texts, rare date forms, first and last hours of the calendar.
 Quota, 29 Dec 01:08: 95 % of the 5-hour window, which resets at 04:00 Madrid; the agents will be cut off before that. Weekly 77 %, resets at 09:00.
 On resuming: agents at work were task-4-8d (4.8d), task-5 (5.5a, 5.5b), task-6a (6.2 onwards), task-6b (6.9 onwards), task-7 (7.4a). Continue each one by message if this session still has them. If the machine is new, start each step again from the development branch with the patch in docs/wip, which is unfinished and untested. Delete docs/wip once the work is saved properly.
+29 Dec 04:08: quota renewed (0 % of 5 h, 77 % weekly, both reset at 09:00). All five agents continued by message from where they stopped. docs/wip can go at the next save of these notes.
+Task 5: 5.5a (a9c1135) and 5.5b (c89d41f) saved, 251/251; re-review running. login.blood sender() copies the rest of X-Forwarded-For at every comma: given to the 4.8d agent.
+Seen in a browser with the original's web client: refresh-account runs at every page load, so a limit on stored sessions signs out idle devices.
+Ruling: refresh tokens become signed, with a session and a generation; only renewed sessions take a place (task-4-fixes-4.md, step 4.11e) — the earlier limit of 100 goes away — costs one more review if wrong. main stays at e04ab57, which has the limit of 20, until this is approved.
