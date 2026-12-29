@@ -1,0 +1,29 @@
+/// What one user may learn about another, or about what they can reach themselves.
+namespace kavita.db
+
+/// The part of the social preferences that opens a profile to others.
+@derive(std.Json)
+priv struct SharedProfile {
+    @std.Json(rename: "ShareProfile", alias: "shareProfile") share_profile: bool = false,
+}
+
+/// Whether a user lets others see their profile. Nobody does who has no preferences.
+pub fn shares_profile(user_id: i64) -> bool needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let stored = sql"SELECT COALESCE(SocialPreferences, '') FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? ""
+    if stored.is_empty() || stored == "null" { return false }
+    let preferences: SharedProfile = std.json.decode(stored)?
+    preferences.share_profile
+}
+
+pub fn library_type(library_id: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Type FROM Library WHERE Id = $library_id".scalar_opt<i64>()?
+}
+
+/// Whether the user has read a page of anything in a library of this type.
+pub fn has_progress(user_id: i64, kind: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM AppUserProgresses p JOIN Series s ON s.Id = p.SeriesId JOIN Library l ON l.Id = s.LibraryId WHERE p.AppUserId = $user_id AND p.PagesRead > 0 AND l.Type = $kind".scalar<i64>()? > 0
+}
+
+pub fn has_library(user_id: i64, library_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM AppUserLibrary WHERE AppUsersId = $user_id AND LibrariesId = $library_id".scalar<i64>()? > 0
+}
