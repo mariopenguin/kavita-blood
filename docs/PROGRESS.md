@@ -90,7 +90,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.8d-1 Hacer seguro lo que daba por hecho un solo hilo
 - [x] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
 - [x] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
-- [ ] 4.11e Que recargar la web muchas veces no cierre la sesión de otros dispositivos
+- [x] 4.11e Que recargar la web muchas veces no cierre la sesión de otros dispositivos
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`
 
@@ -101,7 +101,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.4 Comparador
 - [x] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
 - [x] 5.5b Buscar el mismo error en todo el código
-- [ ] 5.5 Revisión, correcciones y `main`
+- [x] 5.5 Revisión y correcciones (irá a `main` con el resto de la fase)
 
 **6. Gestión de usuarios** (grupo A)
 - [x] 6.1 Listar usuarios y nombres
