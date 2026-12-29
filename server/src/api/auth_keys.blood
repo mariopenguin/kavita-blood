@@ -107,8 +107,10 @@ priv fn instance_url(req: http.Request) -> str needs { sql.Db } fails { sql.Erro
     let origin = if host_name.is_empty() {
         // What a reverse proxy says about the request it was sent. The original believes these
         // from a proxy it knows; the HTTP package does not say who is connected.
-        let scheme = forwarded(req, "X-Forwarded-Proto", "+-.") ?? "http"
-        let host = forwarded(req, "X-Forwarded-Host", ".-_:[]") ?? req.header("Host") ?? ""
+        let proto = forwarded(req, "X-Forwarded-Proto")
+        let scheme = if is_scheme(proto) { proto } else { "http" }
+        let named = forwarded(req, "X-Forwarded-Host")
+        let host = if is_host(named) { named } else { req.header("Host") ?? "" }
         "$scheme://$host"
     } else {
         without_end_slashes(host_name)
@@ -130,21 +132,68 @@ priv fn without_end_slashes(text: str) -> str {
     text[0..end].clone()
 }
 
-/// The last entry of a forwarding header, when it is made of ASCII letters, digits and
-/// `punctuation` only.
-priv fn forwarded(req: http.Request, name: str, punctuation: str) -> Option<str> {
+/// The last entry of a forwarding header, without the quotes around it, if any. Only its bytes
+/// are looked at, since it may hold any text.
+priv fn forwarded(req: http.Request, name: str) -> str {
     let last = ""
     for part in header_values(req, name).split(",") {
         let entry = part.trim()
         if !entry.is_empty() { last = entry.clone() }
     }
-    if last.is_empty() { return .None }
-    for i in 0..last.len() {
-        let b = last.byte(i)
-        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-        if !plain && !punctuation.contains(last[i..i + 1]) { return .None }
+    let n = last.len()
+    // A quote is a byte of its own, so these cuts fall between characters.
+    if n >= 2 && last.byte(0) == '"' && last.byte(n - 1) == '"' { return last[1..n - 1].clone() }
+    last
+}
+
+priv fn is_alphanumeric(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn is_one_of(b: u8, set: str) -> bool {
+    for i in 0..set.len() {
+        if set.byte(i) == b { return true }
     }
-    .Some(last)
+    false
+}
+
+priv fn is_scheme(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !is_alphanumeric(b) && !is_one_of(b, "+-.") { return false }
+    }
+    !text.is_empty()
+}
+
+/// A host as the original accepts one from a proxy: a name, or an address in brackets, then
+/// optionally `:` and a port in digits.
+priv fn is_host(text: str) -> bool {
+    let n = text.len()
+    let bracketed = n > 0 && text.byte(0) == '['
+    let end: u64 = if bracketed { 1 } else { 0 }
+    while end < n {
+        let b = text.byte(end)
+        let part = if bracketed {
+            (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') || b == ':' || b == '.'
+        } else {
+            is_alphanumeric(b) || is_one_of(b, "!$$&'()-._~")
+        }
+        if !part { break }
+        end += 1
+    }
+    if bracketed {
+        // The original wants two characters between the brackets.
+        if end < 3 || end >= n || text.byte(end) != ']' { return false }
+        end += 1
+    } else if end == 0 {
+        return false
+    }
+    if end == n { return true }
+    if text.byte(end) != ':' || end + 1 == n { return false }
+    for i in end + 1..n {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    true
 }
 
 /// `POST /api/account/create-auth-key`. The order of the judgements is the original's: the
@@ -164,9 +213,10 @@ pub fn create_key_answer(req: http.Request, user_id: i64) -> http.Response needs
     let suffix = ""
     match expiry {
         .Never => {},
-        .At(ticks, zoned) => {
+        .At(ticks, instant) => {
             expires = .Some(ticks_text(ticks))
-            if zoned { suffix = kavita.db.local_offset(now) }
+            // The zone's offset on that date, which daylight saving may make another than today's.
+            if instant is .Some(universal) { suffix = kavita.db.local_offset(timestamp_of(universal)) }
         },
         .Unreadable(message) => failure = .Some(message.clone()),
     }
@@ -206,7 +256,8 @@ priv fn insert_key(user_id: i64, name: str, key: str, created: str, expires: Opt
         provide { sql.InTx(tx.id()) } {
             let wanted = kavita.db.normalized(name)
             let taken = false
-            for row in sql"SELECT COALESCE(Name, '') AS name FROM AppUserAuthKey WHERE AppUserId = $user_id".query_as<NameRow>()? {
+            // Only a name of the same length can be the same, whatever the case of its letters.
+            for row in sql"SELECT COALESCE(Name, '') AS name FROM AppUserAuthKey WHERE AppUserId = $user_id AND LENGTH(Name) = LENGTH($name)".query_as<NameRow>()? {
                 if kavita.db.normalized(row.name) == wanted { taken = true }
             }
             if taken {
@@ -260,6 +311,15 @@ priv struct HeldKey {
     provider: i64,
 }
 
+/// The part of a key that renewing it needs.
+@derive(sql.Row)
+priv struct TimedKey {
+    id: i64,
+    length: i64,
+    created: str,
+    expires: Option<str>,
+}
+
 /// A key's replacement: the new key and, when it expires, the new date.
 priv struct Renewal {
     id: i64,
@@ -271,10 +331,10 @@ priv const UNREPRESENTABLE: str = "The added or subtracted value results in an u
 
 /// The new date of a key that expires: as long from `now` as it first had. `.None` when the key
 /// does not expire.
-priv fn renewed_expiry(held: HeldKey, now: i64) -> Option<i64> fails { Failed } {
-    let .Some(expires) = held.expires.clone() else { return .None }
+priv fn renewed_expiry(created: str, expiry: Option<str>, now: i64) -> Option<i64> fails { Failed } {
+    let .Some(expires) = expiry.clone() else { return .None }
     let .Some(until) = stored_ticks(expires) else { fail failed("a key's expiry date cannot be read") }
-    let .Some(since) = stored_ticks(held.created) else { fail failed("a key's creation date cannot be read") }
+    let .Some(since) = stored_ticks(created) else { fail failed("a key's creation date cannot be read") }
     // Both lie within years 1 to 9999, so the sum cannot overflow.
     .Some(now + (until - since))
 }
@@ -283,15 +343,21 @@ priv fn representable(ticks: i64) -> bool {
     ticks >= 0 && ticks <= MAX_TICKS
 }
 
-/// The user's keys with `id`, or all of them.
-priv fn held_keys(user_id: i64, id: Option<i64>) -> Vec<HeldKey> needs { sql.Db } fails { sql.Error } {
-    let every = if id.is_none() { 1i64 } else { 0 }
-    let wanted = id ?? 0
+/// The key `id` of the user, if it is theirs.
+priv fn held_keys(user_id: i64, id: i64) -> Vec<HeldKey> needs { sql.Db } fails { sql.Error } {
     sql"""
         SELECT Id AS id, COALESCE(Name, '') AS name, COALESCE(LENGTH("Key"), 0) AS length, CreatedAtUtc AS created,
             ExpiresAtUtc AS expires, LastAccessedAtUtc AS accessed, Provider AS provider
-        FROM AppUserAuthKey WHERE AppUserId = $user_id AND ($every = 1 OR Id = $wanted) ORDER BY Id
+        FROM AppUserAuthKey WHERE AppUserId = $user_id AND Id = $id
         """.query_as<HeldKey>()?
+}
+
+/// All of the user's keys, without the names, so that a damaged one stops nothing.
+priv fn timed_keys(user_id: i64) -> Vec<TimedKey> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT Id AS id, COALESCE(LENGTH("Key"), 0) AS length, CreatedAtUtc AS created, ExpiresAtUtc AS expires
+        FROM AppUserAuthKey WHERE AppUserId = $user_id ORDER BY Id
+        """.query_as<TimedKey>()?
 }
 
 priv fn write_renewal(renewal: Renewal) needs { sql.Db } fails { sql.Error } {
@@ -314,7 +380,7 @@ pub fn rotate_key_answer(req: http.Request, user_id: i64) -> http.Response needs
     let now = now_ticks(std.sys.Clock.wall())
     sql.tx_write(|mut tx: sql.Tx| -> http.Response {
         provide { sql.InTx(tx.id()) } {
-            let rows = held_keys(user_id, .Some(id))?
+            let rows = held_keys(user_id, id)?
             if rows.is_empty() {
                 bad_request()
             } else {
@@ -325,7 +391,7 @@ pub fn rotate_key_answer(req: http.Request, user_id: i64) -> http.Response needs
 }
 
 priv fn rotate_one(held: HeldKey, key: str, now: i64) -> http.Response needs { sql.Db } fails { sql.Error, Failed } {
-    let renewed = renewed_expiry(held, now)?
+    let renewed = renewed_expiry(held.created, held.expires, now)?
     if renewed is .Some(ticks) && !representable(ticks) { return server_error(UNREPRESENTABLE) }
     let expires = renewed.map({ move ticks => ticks_text(ticks) })
     write_renewal(Renewal { id: held.id, key: key.clone(), expires: expires.clone() })?
@@ -350,8 +416,8 @@ pub fn rotate_all_keys_answer(user_id: i64) -> http.Response needs { sql.Db, std
         provide { sql.InTx(tx.id()) } {
             let renewals: Vec<Renewal> = []
             let possible = true
-            for held in held_keys(user_id, .None)? {
-                let renewed = renewed_expiry(held, now)?
+            for held in timed_keys(user_id)? {
+                let renewed = renewed_expiry(held.created, held.expires, now)?
                 if renewed is .Some(ticks) && !representable(ticks) {
                     possible = false
                     break

@@ -99,6 +99,8 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.4 Comparador
 - [ ] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
 - [ ] 5.5b Buscar el mismo error en todo el código
+- [x] 5.5a Correcciones de la revisión: cabeceras, fecha, nombres y BaseUrl
+- [ ] 5.5b El mismo fallo en el resto del código
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)

@@ -47,3 +47,17 @@
   `HostName` and `BaseUrl` settings, and the exact date forms (masked as `<time>`). Those are in
   `auth_keys_tests.blood`, with answers taken from the original by hand.
 - The original opened the database the scenario left here, signed the admin in and listed its 16 keys.
+
+## Fixes 1
+### 5.5a
+- Critical: `forwarded` sliced a header by byte and `é` ended the server. It now looks only at bytes; both
+  headers are tried with `é`, U+FFFD (what a raw 0xFF becomes), empty and long values in real requests.
+- Forwarded hosts follow the original, probed character by character: `A-Za-z0-9!$&'()-._~` or `[` two or
+  more of hex, `:`, `.` `]`, then optionally `:digits`; one pair of quotes is removed. Anything else
+  falls back to `Host`. A scheme is letters, digits, `+-.`.
+- Difference: the original answers 400 to a header that is not UTF-8; here it counts as absent.
+- A zoned expiry date is answered with the offset of that date.
+- `rotate-all-keys` no longer reads names; a new key is compared only with names of its length.
+- `BaseUrl` (setting 9) is brought up to date at every start (this replaces the concern of 5.1).
+- Red first: the trap at `forwarded`, the offset, a damaged name (500), the base URL. Green: keys 9/9,
+  startup and open tests 36/36.

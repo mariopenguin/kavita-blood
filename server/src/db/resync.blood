@@ -2,13 +2,15 @@
 /// sets them again at every start.
 namespace kavita.db
 
-/// Keyed by Kavita's `ServerSettingKey`: cache folder, port, backup folder, addresses, cache size.
+/// Keyed by Kavita's `ServerSettingKey`: cache folder, port, backup folder, base URL, addresses,
+/// cache size.
 /// `root` is the absolute config folder.
 priv fn synced_settings(root: str, settings: kavita.Settings) -> Vec<(i64, str)> {
     [
         (1, std.path.join(root, "cache")),
         (4, "${settings.port}"),
         (5, std.path.join(root, "backups")),
+        (9, settings.base_url.clone()),
         (21, settings.ip_addresses.clone()),
         (24, "${settings.cache_mb}"),
     ]
