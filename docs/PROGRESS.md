@@ -119,6 +119,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 7.1 Leer
 - [x] 7.2 Guardar, con los límites del original
 - [x] 7.3 Comparador
+- [x] 7.4a Correcciones de la revisión: tiempos y números en texto
 - [ ] 7.4 Revisión, correcciones y `main`
 
 **8. Cierre**

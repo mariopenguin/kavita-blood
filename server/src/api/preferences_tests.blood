@@ -151,3 +151,129 @@ test "floats are written as .NET writes them" {
         assert dotnet_float(value) == want
     }
 }
+
+/// A user `kim`, with a token, on a database of their own.
+priv fn kim_token() -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
+    let roles: Vec<str> = ["Login"]
+    let id = kavita.db.create_user("kim", "kim@x", "hash", roles)?
+    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP-kim' WHERE Id = $id".exec()?
+    token_for(id, "kim", roles)?
+}
+
+/// The body with `count` key binds, each under the number `key` gives it.
+priv fn numbered_binds(count: u64) -> str {
+    let binds = "\"customKeyBinds\":{"
+    for i in 0..count {
+        if i > 0 { binds.push(",") }
+        binds.push("\"")
+        std.text.push_u64(mut binds, 100000 + i)
+        binds.push("\":[]")
+    }
+    binds.push("}")
+    sent().replace(r#""customKeyBinds":{}"#, binds)
+}
+
+/// The body with many key binds under one target, written with `pad` spaces after its name.
+priv fn long_name(pad: u64, count: u64) -> str {
+    let binds = "\"customKeyBinds\":{\"GoTo"
+    for _ in 0..pad { binds.push(" ") }
+    binds.push("\":[")
+    for i in 0..count {
+        if i > 0 { binds.push(",") }
+        binds.push("{\"key\":\"a\"}")
+    }
+    binds.push("]}")
+    sent().replace(r#""customKeyBinds":{}"#, binds)
+}
+
+/// How long saving `body` takes, in nanoseconds.
+priv fn save_time(token: str, body: str) -> u64 needs { http.Exchange, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    assert send_body(token, body).status == 200
+    std.sys.Clock.now() - start
+}
+
+// Each is held against a smaller or plainer body, so that the machine's speed does not matter.
+test "saving takes time in proportion to the body" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let token = kim_token()?
+            // Ten times the keys: about ten times as long, a hundred if each were held against all.
+            let few = save_time(token, numbered_binds(5000))
+            assert save_time(token, numbered_binds(50000)) < few * 30
+            let short = save_time(token, long_name(0, 20000))
+            assert save_time(token, long_name(500000, 20000)) < short * 6
+        }
+    }
+}
+
+test "many numbered key binds keep their order, and the last of a number counts" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let token = kim_token()?
+            let body = sent().replace(r#""customKeyBinds":{}"#, r#""customKeyBinds":{"200":[],"100":[null],"goto":[],"200":[{"key":"b"}],"6":null}"#)
+            let res = send_body(token, body)
+            assert res.status == 200
+            assert res.body_text()?.contains(r#""customKeyBinds":{"200":[{"key":"b","control":false,"shift":false,"meta":false,"alt":false,"controllerSequence":null}],"100":[null],"GoTo":null},"#)
+        }
+    }
+}
+
+test "a float in a string is read as .NET parses it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let token = kim_token()?
+            let cases: Vec<(str, str)> = [("+0.5", "0.5"), ("00.5", "0.5"), ("05", "5"), (".5", "0.5"), ("5.", "5"), ("+.5", "0.5"), ("-05", "-5"), ("-.5", "-0.5"), ("00", "0"), ("-0", "-0"), (".5e1", "5"), ("5.e2", "500"), ("1E+5", "100000"), ("1e-400", "0")]
+            for (sent_as, read_as) in cases {
+                let res = send_body(token, sent().replace(r#""a":0.4"#, "\"a\":\"$sent_as\""))
+                assert res.status == 200
+                assert res.body_text()?.contains("\"a\":$read_as}")
+            }
+            for refused in ["1e39", "1e400", "-1e400", "3.4028236e38", "1e", ".", "+", "+-1", " 1", "1 ", "0x1", "1,000", "+Infinity", "nan", ".e5", "1.5.", ""] {
+                let res = send_body(token, sent().replace(r#""a":0.4"#, "\"a\":\"$refused\""))
+                assert res.status == 400
+                assert res.body_text()?.contains("Path: $$.bookReaderHighlightSlots[0].color.a |")
+            }
+            // A number out of range is infinite to the original, which fails on saving it.
+            assert send_body(token, sent().replace(r#""a":0.4"#, "\"a\":1e400")).status == 500
+            for infinite in ["NaN", "Infinity", "-Infinity"] {
+                assert send_body(token, sent().replace(r#""a":0.4"#, "\"a\":\"$infinite\"")).status == 500
+            }
+        }
+    }
+}
+
+test "a refusal names the whole path to what it refuses" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("preferences")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let token = kim_token()?
+            let cases: Vec<(str, str)> = [
+                (r#"{"customKeyBinds":{"GoTo":[{"key":"a"},]}}"#, "Path: $$.customKeyBinds.GoTo[1] | LineNumber: 0 | BytePositionInLine: 39."),
+                (r#"{"theme":{"name":}"#, "Path: $$.theme.name | LineNumber: 0 | BytePositionInLine: 17."),
+                (r#"{"koboSyncPreferences":{"syncLibraries":[1,}}"#, "Path: $$.koboSyncPreferences.syncLibraries[1] | LineNumber: 0 | BytePositionInLine: 43."),
+                (r#"{"customKeyBinds":{"GoTo":[{"key":"a","controllerSequence":[5]}]}}"#, "Path: $$.customKeyBinds.GoTo[0].controllerSequence[0] | LineNumber: 0 | BytePositionInLine: 61."),
+            ]
+            for (body, where_) in cases {
+                let res = send_body(token, body)
+                assert res.status == 400
+                assert res.body_text()?.contains(where_)
+            }
+        }
+    }
+}
