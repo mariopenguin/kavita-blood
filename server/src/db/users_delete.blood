@@ -1,0 +1,48 @@
+/// Deleting an account and everything that is its own.
+namespace kavita.db
+
+@derive(Copy)
+pub enum Deletion {
+    Deleted,
+    Missing,
+    /// The first admin, or the only one.
+    Protected,
+}
+
+@derive(sql.Row)
+priv struct LikedRow { id: i64, likes: str }
+
+/// Removes the user. The database removes what belongs to the account with it; the likes the
+/// user gave to others' annotations are lists, and are taken out here.
+pub fn delete_user(user_id: i64) -> Deletion needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = std.sys.Clock.wall()
+    sql.tx_write(|mut tx: sql.Tx| -> Deletion {
+        provide { sql.InTx(tx.id()) } {
+            if user_by_id(user_id)? is .None {
+                .Missing
+            } else if first_admin()? == .Some(user_id) || (is_admin_user(user_id)? && !has_other_admin(user_id)?) {
+                .Protected
+            } else {
+                remove_likes(user_id, at)?
+                let _ = sql"DELETE FROM AspNetUsers WHERE Id = $user_id".exec()?
+                .Deleted
+            }
+        }
+    })?
+}
+
+priv fn remove_likes(user_id: i64, at: std.time.Timestamp) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let liked = sql"SELECT Id AS id, Likes AS likes FROM AppUserAnnotation WHERE Likes IS NOT NULL AND Likes <> '[]'".query_as<LikedRow>()?
+    for row in liked {
+        // A list that cannot be read is left as it is.
+        let .Ok(likes) = try std.json.decode<Vec<i64>>(row.likes) else { continue }
+        let held = likes.len()
+        likes.retain { id => id != user_id }
+        if likes.len() == held { continue }
+        let id = row.id
+        let left = std.json.encode(likes)
+        let local = local_stamp(at)
+        let utc = stamp(at)
+        let _ = sql"UPDATE AppUserAnnotation SET Likes = $left, LastModified = $local, LastModifiedUtc = $utc WHERE Id = $id".exec()?
+    }
+}
