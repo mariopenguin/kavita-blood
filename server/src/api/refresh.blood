@@ -28,13 +28,10 @@ pub fn refresh_token_answer(req: http.Request, token_key: str) -> http.Response 
         .Refused(response) => return response,
     }
     let .Some(session) = kavita.auth.read_for_refresh(fields[0].clone() ?? "", token_key) else { return invalid_token() }
-    let refresh_token = kavita.auth.new_refresh_token() catch {
-        std.os.Errno { .. } => fail failed("no random bytes"),
-    }
-    let renewed = kavita.db.renew_session(session.user_id, session.stamp, fields[1].clone() ?? "", refresh_token, std.sys.Clock.wall())?
-    let .Some(user) = renewed else { return invalid_token() }
-    let token = access_token(user, token_key)?
-    ok_json(RenewedTokens { token, refresh_token })
+    let renewed = kavita.db.renew_session(session.user_id, session.stamp, fields[1].clone() ?? "", token_key, std.sys.Clock.wall())?
+    let .Some(renewed) = renewed else { return invalid_token() }
+    let token = access_token(renewed.user, token_key)?
+    ok_json(RenewedTokens { token, refresh_token: renewed.refresh_token.clone() })
 }
 
 /// `GET /api/account/refresh-account`: the user as signing in answers it.

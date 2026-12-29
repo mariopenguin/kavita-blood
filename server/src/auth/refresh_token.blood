@@ -1,0 +1,60 @@
+/// The refresh token: `<session>.<generation>.<user>.<issued>.<mac>`. It is signed, so a session
+/// takes no place in the database until it is renewed. The mac also covers the user's security
+/// stamp, so a new stamp ends every token made under the old one.
+namespace kavita.auth
+
+priv const LABEL: str = "kavita refresh v1"
+priv const REFRESH_SECONDS: i64 = 2_592_000
+priv const SESSION_LEN: u64 = 32
+// Longer than any token made here, so nothing longer is read at all.
+priv const TOKEN_MAX_LEN: u64 = 200
+
+/// What an accepted refresh token says.
+pub struct RefreshClaims {
+    pub session: str
+    pub generation: i64
+    pub user_id: i64
+}
+
+priv fn mac(signed: str, stamp: str, key: str) -> str {
+    // Only the stamp follows the last line break of the fields, whatever it holds.
+    let data = "$LABEL\n$signed\n$stamp"
+    let code = std.crypto.hmac_sha256(std.bytes.of_str(key).view_of(), std.bytes.of_str(data).view_of())
+    std.enc.base64_str(code, .Standard)
+}
+
+/// The id of a new session.
+pub fn new_session() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    new_api_key(SESSION_LEN)?
+}
+
+/// The token of `session` at `generation`, for a user whose security stamp is `stamp`, issued at
+/// `now` (Unix seconds).
+pub fn refresh_token(session: str, generation: i64, user_id: i64, stamp: str, key: str, now: i64) -> str {
+    let signed = "$session.$generation.$user_id.$now"
+    "$signed.${mac(signed, stamp, key)}"
+}
+
+/// Whether something issued at `issued` is at most 30 days old at `now`, as sessions last.
+pub fn refresh_live(issued: i64, now: i64) -> bool {
+    let .Ok(last) = try std.i64.checked_add(issued, REFRESH_SECONDS) else { return false }
+    now <= last
+}
+
+/// What `token` says, if it was made here with `key` and `stamp` and is still good at `now`.
+/// Single use is the caller's part.
+pub fn read_refresh_token(token: str, stamp: str, key: str, now: i64) -> Option<RefreshClaims> {
+    if token.len() > TOKEN_MAX_LEN { return .None }
+    let parts = token.split(".")
+    if parts.len() != 5 { return .None }
+    let signed = "${parts[0]}.${parts[1]}.${parts[2]}.${parts[3]}"
+    if !std.crypto.ct_eq(parts[4], mac(signed, stamp, key)) { return .None }
+    let generation: Option<i64> = try std.num.parse_i64(parts[1])
+    let user: Option<i64> = try std.num.parse_i64(parts[2])
+    let issued: Option<i64> = try std.num.parse_i64(parts[3])
+    let .Some(generation) = generation else { return .None }
+    let .Some(user_id) = user else { return .None }
+    let .Some(issued) = issued else { return .None }
+    if !refresh_live(issued, now) { return .None }
+    .Some(RefreshClaims { session: parts[0].clone(), generation, user_id })
+}

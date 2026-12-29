@@ -2,87 +2,21 @@ namespace kavita.db
 
 priv const ISSUED: i64 = 1_800_000_000
 priv const THIRTY_DAYS: i64 = 2_592_000
+priv const KEY: str = "super secret unguessable key that is longer because we require it"
 
 priv fn stored_value(user: i64) -> str needs { sql.Db } fails { sql.Error } {
     sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $user AND LoginProvider = 'RefreshTokenProvider' AND Name = 'RefreshToken'".scalar<str>()?
-}
-
-priv fn used(user: i64, token: str, next: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
-    use_refresh_token(user, token, next, now)?
-}
-
-test "a refresh token is kept as its hash, used once, and lasts thirty days" {
-    provide { std.sys.Host } {
-        let t = std.r#test.TempDir.with_prefix("refresh")?
-        let dir = t.path().clone()
-        defer std.r#test.TempDir.close_quiet(move t)
-        assert open_config(dir) is .Ok(_)
-        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
-            let roles: Vec<str> = ["Login"]
-            let kim = create_user("Kim", "kim@x", "h", roles)?
-            let ann = create_user("Ann", "ann@x", "h", roles)?
-            assert !used(kim, "one", "two", ISSUED)?
-
-            store_refresh_token(kim, "one", ISSUED)?
-            assert stored_value(kim)? == kavita.auth.stored_refresh_token("one", ISSUED)
-            assert !stored_value(kim)?.contains("one")
-
-            assert !used(kim, "", "x", ISSUED)?
-            assert !used(ann, "one", "x", ISSUED)?
-            assert used(kim, "one", "two", ISSUED + 5)?
-            assert stored_value(kim)? == kavita.auth.stored_refresh_token("two", ISSUED + 5)
-            assert !used(kim, "one", "three", ISSUED + 5)?
-
-            assert !used(kim, "two", "three", ISSUED + 5 + THIRTY_DAYS + 1)?
-            assert used(kim, "two", "three", ISSUED + 5 + THIRTY_DAYS)?
-
-            // What the original leaves there is not one of ours.
-            let _ = sql"UPDATE AspNetUserTokens SET Value = 'CfDJ8JvBRfR+h3BC' WHERE UserId = $kim".exec()?
-            assert !used(kim, "CfDJ8JvBRfR+h3BC", "x", ISSUED)?
-            let _ = sql"UPDATE AspNetUserTokens SET Value = NULL WHERE UserId = $kim".exec()?
-            assert !used(kim, "", "x", ISSUED)?
-        }
-    }
-}
-
-priv fn use_once(db: str, user: i64, token: str, next: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
-    provide { sql.sqlite.Open(db, .{}) } {
-        if use_refresh_token(user, token, next, ISSUED)? { "won" } else { "lost" }
-    }
-}
-
-test "of two uses of one refresh token at once exactly one succeeds" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let t = std.r#test.TempDir.with_prefix("refresh")?
-        let dir = t.path().clone()
-        defer std.r#test.TempDir.close_quiet(move t)
-        assert open_config(dir) is .Ok(_)
-        let db = std.path.join(dir, "kavita.db")
-        provide { sql.sqlite.Open(db, .{}) } {
-            let roles: Vec<str> = ["Login"]
-            let kim = create_user("Kim", "kim@x", "h", roles)?
-            for round in 0..20 {
-                store_refresh_token(kim, "token$round", ISSUED)?
-                scope {
-                    let a = fork { use_once(db, kim, "token$round", "a") ?? "failed" }
-                    let b = fork { use_once(db, kim, "token$round", "b") ?? "failed" }
-                    let (first, second) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
-                    assert "$first $second" == "won lost" || "$first $second" == "lost won"
-                }
-            }
-        }
-    }
-}
-
-priv fn entry(token: str, now: i64) -> str {
-    kavita.auth.stored_refresh_token(token, now)
 }
 
 priv fn put_value(user: i64, value: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE AspNetUserTokens SET Value = $value WHERE UserId = $user".exec()?
 }
 
-test "each session of a user has its own entry, and a use replaces only that one" {
+priv fn used(user: i64, session: str, generation: i64, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    use_refresh_token(user, session, generation, now)?
+}
+
+test "each generation of a session is used once, and each session has one entry" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("refresh")?
         let dir = t.path().clone()
@@ -91,22 +25,22 @@ test "each session of a user has its own entry, and a use replaces only that one
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
             let roles: Vec<str> = ["Login"]
             let kim = create_user("Kim", "kim@x", "h", roles)?
-            store_refresh_token(kim, "phone0", ISSUED)?
-            store_refresh_token(kim, "desk0", ISSUED + 1)?
-            assert stored_value(kim)? == "${entry("phone0", ISSUED)};${entry("desk0", ISSUED + 1)}"
-
-            for round in 0..4 {
-                let next = round + 1
-                assert used(kim, "phone$round", "phone$next", ISSUED + 10)?
-                assert !used(kim, "phone$round", "again", ISSUED + 10)?
-                assert used(kim, "desk$round", "desk$next", ISSUED + 10)?
-            }
-            assert stored_value(kim)? == "${entry("phone4", ISSUED + 10)};${entry("desk4", ISSUED + 10)}"
+            assert used(kim, "phone", 0, ISSUED)?
+            assert used(kim, "desk", 4, ISSUED + 1)?
+            assert stored_value(kim)? == "phone:1:$ISSUED;desk:5:${ISSUED + 1}"
+            assert !used(kim, "phone", 0, ISSUED + 2)?
+            assert !used(kim, "desk", 4, ISSUED + 2)?
+            assert !used(kim, "desk", 6, ISSUED + 2)?
+            assert used(kim, "phone", 1, ISSUED + 2)?
+            assert stored_value(kim)? == "desk:5:${ISSUED + 1};phone:2:${ISSUED + 2}"
+            assert !used(kim, "new", std.i64.MAX, ISSUED)?
+            assert used(kim, "new", std.i64.MAX - 1, ISSUED)?
+            assert !used(kim, "new", std.i64.MAX, ISSUED)?
         }
     }
 }
 
-test "the hundred and first session drops the oldest, and a write drops the expired" {
+test "a write drops the expired, and beyond five hundred the oldest, which still renews" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("refresh")?
         let dir = t.path().clone()
@@ -115,25 +49,21 @@ test "the hundred and first session drops the oldest, and a write drops the expi
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
             let roles: Vec<str> = ["Login"]
             let kim = create_user("Kim", "kim@x", "h", roles)?
-            for i in 0..101 {
-                store_refresh_token(kim, "token$i", ISSUED + i.to_i64())?
+            for i in 0..501 {
+                assert used(kim, "s$i", 0, ISSUED)?
             }
-            assert stored_value(kim)?.split(";").len() == 100
-            assert !used(kim, "token0", "x", ISSUED + 130)?
-            assert used(kim, "token1", "new1", ISSUED + 130)?
-            assert used(kim, "token100", "new100", ISSUED + 130)?
-            assert stored_value(kim)?.split(";").len() == 100
+            let value = stored_value(kim)?
+            assert value.split(";").len() == 500 && value.starts_with("s1:1:")
+            assert used(kim, "s0", 0, ISSUED)?
 
-            put_value(kim, "${entry("old", ISSUED - THIRTY_DAYS - 1)};${entry("edge", ISSUED - THIRTY_DAYS)}")?
-            store_refresh_token(kim, "fresh", ISSUED)?
-            assert stored_value(kim)? == "${entry("edge", ISSUED - THIRTY_DAYS)};${entry("fresh", ISSUED)}"
-            assert used(kim, "fresh", "next", ISSUED + 1)?
-            assert stored_value(kim)? == entry("next", ISSUED + 1)
+            put_value(kim, "old:1:${ISSUED - THIRTY_DAYS - 1};edge:1:${ISSUED - THIRTY_DAYS}")?
+            assert used(kim, "fresh", 0, ISSUED)?
+            assert stored_value(kim)? == "edge:1:${ISSUED - THIRTY_DAYS};fresh:1:$ISSUED"
         }
     }
 }
 
-test "a damaged value is refused, and the next write leaves only what reads" {
+test "a damaged stored value counts as empty, and the next write leaves only what reads" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("refresh")?
         let dir = t.path().clone()
@@ -142,20 +72,19 @@ test "a damaged value is refused, and the next write leaves only what reads" {
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
             let roles: Vec<str> = ["Login"]
             let kim = create_user("Kim", "kim@x", "h", roles)?
-            store_refresh_token(kim, "one", ISSUED)?
-            let good = entry("one", ISSUED)
+            assert used(kim, "a", 0, ISSUED)?
             let long = ";:é".repeat(100_000)
-            let damaged: Vec<str> = ["", ";", ";;;", ":", "a:b", "$ISSUED", "$ISSUED:", "$ISSUED:short", "é:é", "9223372036854775807:${"A".repeat(44)}", "99999999999999999999:${"A".repeat(44)}", "$good:x", "x$good", long]
+            let damaged: Vec<str> = ["", ";;;", "::", "a:b:c", "a:1", "a:1:", "a:x:$ISSUED", ":1:$ISSUED", "é:é:é", "a:99999999999999999999:$ISSUED", "a:1:9223372036854775807", "a:1:$ISSUED:", "CfDJ8JvBRfR+h3BC", "x".repeat(1_000_000), long]
             for value in damaged {
                 put_value(kim, value.clone())?
-                assert !used(kim, "one", "two", ISSUED)?
-                store_refresh_token(kim, "fresh", ISSUED)?
-                assert stored_value(kim)? == entry("fresh", ISSUED)
+                assert used(kim, "a", 0, ISSUED)?
+                assert stored_value(kim)? == "a:1:$ISSUED"
             }
-            // A readable entry among damaged ones is still good.
-            put_value(kim, ";junk;$good;é:")?
-            assert used(kim, "one", "two", ISSUED)?
-            assert stored_value(kim)? == entry("two", ISSUED)
+            // A readable entry among damaged ones still counts.
+            put_value(kim, ";junk;a:3:$ISSUED;é:")?
+            assert !used(kim, "a", 2, ISSUED)?
+            assert used(kim, "a", 3, ISSUED)?
+            assert stored_value(kim)? == "a:4:$ISSUED"
 
             // Neither text that is not UTF-8 nor something that is not text.
             for odd in 0..4 {
@@ -165,9 +94,58 @@ test "a damaged value is refused, and the next write leaves only what reads" {
                     2 => sql"UPDATE AspNetUserTokens SET Value = NULL".exec()?,
                     _ => sql"UPDATE AspNetUserTokens SET Value = 12".exec()?,
                 }
-                assert !used(kim, "one", "two", ISSUED)?
-                store_refresh_token(kim, "fresh", ISSUED)?
-                assert stored_value(kim)? == entry("fresh", ISSUED)
+                assert used(kim, "a", 0, ISSUED)?
+                assert stored_value(kim)? == "a:1:$ISSUED"
+            }
+        }
+    }
+}
+
+priv fn renew_once(db: str, user: i64, token: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { sql.Error } {
+    provide { sql.sqlite.Open(db, .{}) } {
+        let at = std.time.Timestamp { ns: ISSUED * 1_000_000_000 }
+        if renew_session(user, "STAMP", token, KEY, at)? is .Some(_) { "won" } else { "lost" }
+    }
+}
+
+test "of ten uses of one refresh token at once exactly one succeeds" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert open_config(dir) is .Ok(_)
+        let db = std.path.join(dir, "kavita.db")
+        provide { sql.sqlite.Open(db, .{}) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = create_user("Kim", "kim@x", "h", roles)?
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP' WHERE Id = $kim".exec()?
+            for round in 0..5 {
+                let token = kavita.auth.refresh_token("session$round", 0, kim, "STAMP", KEY, ISSUED)
+                let results: Vec<str> = []
+                scope {
+                    let a = fork { renew_once(db, kim, token) ?? "failed" }
+                    let b = fork { renew_once(db, kim, token) ?? "failed" }
+                    let c = fork { renew_once(db, kim, token) ?? "failed" }
+                    let d = fork { renew_once(db, kim, token) ?? "failed" }
+                    let e = fork { renew_once(db, kim, token) ?? "failed" }
+                    let f = fork { renew_once(db, kim, token) ?? "failed" }
+                    let g = fork { renew_once(db, kim, token) ?? "failed" }
+                    let h = fork { renew_once(db, kim, token) ?? "failed" }
+                    let i = fork { renew_once(db, kim, token) ?? "failed" }
+                    let j = fork { renew_once(db, kim, token) ?? "failed" }
+                    results.push(std.tasks.Task.join_ok(move a))
+                    results.push(std.tasks.Task.join_ok(move b))
+                    results.push(std.tasks.Task.join_ok(move c))
+                    results.push(std.tasks.Task.join_ok(move d))
+                    results.push(std.tasks.Task.join_ok(move e))
+                    results.push(std.tasks.Task.join_ok(move f))
+                    results.push(std.tasks.Task.join_ok(move g))
+                    results.push(std.tasks.Task.join_ok(move h))
+                    results.push(std.tasks.Task.join_ok(move i))
+                    results.push(std.tasks.Task.join_ok(move j))
+                }
+                results.sort()
+                assert std.text.join(results, " ") == "lost lost lost lost lost lost lost lost lost won"
             }
         }
     }

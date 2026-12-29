@@ -269,3 +269,19 @@ All sign-ins answered 200. "After" is the build with the reset route on the work
 
 Also: `sender` (`api/login.blood`) copied the rest of `X-Forwarded-For` at every comma. It now makes
 one pass; the test gives it 8192 commas under an allocation budget (seen failing).
+
+## Signed refresh tokens (4.11e)
+Replaces the list of hashes of 4.11c.
+- `auth/refresh_token.blood`: `<session>.<generation>.<user>.<issued>.<mac>`, HMAC-SHA-256 with the token key
+  over a label, the four fields and the security stamp. Opening a session writes nothing.
+- `db/refresh_tokens.blood`: a renewal checks and stores `<session>:<generation>:<issued>` in one write
+  transaction; a session with no entry is accepted. Expired and unreadable entries go at each write, and the
+  least recently renewed beyond 500. No old form is read.
+- Seen failing first: 300 `refresh-account` calls wrote rows. Then: ten uses at once (one wins), old
+  generation, each field changed, other user, stamp or key, other tokens in its place, expiry, damaged and
+  not UTF-8 values, hostile tokens up to 1 MB, the largest generation (cannot be renewed).
+- Compare (original on 5016, this server on 5013): `sessions.json` 11/11, `account.json` 123/123. The
+  original, started on a copy of our database with entries in it, signed in and renewed (200, 200).
+- Concern: a session dropped from the 500 entries accepts an older generation again while that token is
+  under 30 days old, as the requirements allow. The same after `forget_sessions` cannot happen: the stamp
+  has changed.

@@ -154,7 +154,7 @@ test "deleting a user takes what is theirs and nothing of anyone else" {
             let (bea, _) = person_with_token("bea", plain_roles)?
             add_library(1, "Books", 2, "/books")?
             let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($amy, 1), ($bea, 1)".exec()?
-            kavita.db.store_refresh_token(amy, "one", 1_800_000_000)?
+            let _ = kavita.db.use_refresh_token(amy, "s", 0, 1_800_000_000)?
             let _ = sql"INSERT INTO AppUserSmartFilter (Name, Filter, AppUserId) VALUES ('mine', 'x', $amy), ('theirs', 'x', $bea)".exec()?
 
             assert delete("/api/users/delete-user?userId=$bea", plain).status == 403

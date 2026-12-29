@@ -1,58 +1,75 @@
-/// The refresh tokens of a user, where ASP.NET Identity keeps one: a row per user, holding what
-/// `kavita.auth.stored_refresh_token` makes of each session's token, the oldest first.
+/// How far each renewed session of a user has got, where ASP.NET Identity keeps its own refresh
+/// token: a row per user, holding `<session>:<generation>:<issued>` for each, the longest unused
+/// first. A session never renewed, or no longer listed, has no entry and renews all the same.
 namespace kavita.db
 
 priv const PROVIDER: str = "RefreshTokenProvider"
 priv const NAME: str = "RefreshToken"
 priv const SEPARATOR: str = ";"
-// Programs that sign in with an API key open a session at every start and fill this quickly.
-priv const MAX_SESSIONS: u64 = 100
+// Bounds the row; a session dropped from it still renews.
+priv const MAX_ENTRIES: u64 = 500
 
-/// Adds a session with `token`, issued at `now` (Unix seconds).
-pub fn store_refresh_token(user_id: i64, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
-    sql.tx_write(|mut tx: sql.Tx| -> () {
-        provide { sql.InTx(tx.id()) } {
-            let entries = live_entries(user_id, now)?
-            keep_entries(user_id, move entries, token, now)?
-        }
-    })?
+priv struct Entry {
+    session: str,
+    generation: i64,
+    text: str,
 }
 
-/// Replaces the session whose token is `presented`, if it is still good at `now`, with one for
-/// `replacement`; the others stay. It is checked and replaced in one write transaction, so a
-/// token can be used only once.
-pub fn use_refresh_token(user_id: i64, presented: str, replacement: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+/// Moves `session` on from `generation` at `now` (Unix seconds), unless it has already moved
+/// elsewhere. It is checked and written in one write transaction, so each generation of a
+/// session can be used only once. The caller has to have checked the token's mac and age.
+pub fn use_refresh_token(user_id: i64, session: str, generation: i64, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Ok(next) = try std.i64.checked_add(generation, 1) else { return false }
     sql.tx_write(|mut tx: sql.Tx| -> bool {
         provide { sql.InTx(tx.id()) } {
-            let entries = live_entries(user_id, now)?
-            let held = entries.len()
-            entries.retain { entry => !kavita.auth.refresh_token_matches(entry, presented, now) }
-            if entries.len() < held {
-                keep_entries(user_id, move entries, replacement, now)?
-                true
-            } else {
-                false
+            let kept: Vec<str> = []
+            let usable = true
+            for entry in stored_entries(user_id)? {
+                match read_entry(entry, now) {
+                    .None => (),
+                    .Some(held) => {
+                        if held.session != session {
+                            kept.push(held.text.clone())
+                        } else if held.generation != generation {
+                            usable = false
+                        }
+                    },
+                }
             }
+            if usable {
+                kept.push("$session:$next:$now")
+                write_entries(user_id, move kept)?
+            }
+            usable
         }
     })?
 }
 
-/// The stored entries that read and have not expired. A value that is not UTF-8 holds none.
-priv fn live_entries(user_id: i64, now: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
-    let provider = PROVIDER
-    let name = NAME
-    // Read as bytes: as text, one damaged byte would fail every sign-in of the user.
-    let bytes = sql"SELECT COALESCE(CAST(Value AS BLOB), X'') FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".scalar_opt<Vec<u8>>()? ?? []
-    let stored = std.text.from_utf8(bytes) ?? ""
-    let entries = stored.split(SEPARATOR)
-    entries.retain { entry => kavita.auth.refresh_token_live(entry, now) }
-    entries
+/// `text` as an entry, if it reads as one and has not expired.
+priv fn read_entry(text: str, now: i64) -> Option<Entry> {
+    let parts = text.split(":")
+    if parts.len() != 3 || parts[0].is_empty() { return .None }
+    let generation: Option<i64> = try std.num.parse_i64(parts[1])
+    let issued: Option<i64> = try std.num.parse_i64(parts[2])
+    let .Some(generation) = generation else { return .None }
+    let .Some(issued) = issued else { return .None }
+    if !kavita.auth.refresh_live(issued, now) { return .None }
+    .Some(Entry { session: parts[0].clone(), generation, text: text.clone() })
 }
 
-/// Stores `entries` and a new one for `token`, dropping the oldest beyond `MAX_SESSIONS`.
-priv fn keep_entries(user_id: i64, move entries: Vec<str>, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
-    entries.push(kavita.auth.stored_refresh_token(token, now))
-    let first = if entries.len() > MAX_SESSIONS { entries.len() - MAX_SESSIONS } else { 0 }
+/// The stored texts between separators. A value that is not UTF-8 holds none.
+priv fn stored_entries(user_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let provider = PROVIDER
+    let name = NAME
+    // Read as bytes: as text, one damaged byte would fail every renewal of the user.
+    let bytes = sql"SELECT COALESCE(CAST(Value AS BLOB), X'') FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".scalar_opt<Vec<u8>>()? ?? []
+    let stored = std.text.from_utf8(bytes) ?? ""
+    stored.split(SEPARATOR)
+}
+
+/// Stores `entries`, dropping the first ones beyond `MAX_ENTRIES`.
+priv fn write_entries(user_id: i64, move entries: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    let first = if entries.len() > MAX_ENTRIES { entries.len() - MAX_ENTRIES } else { 0 }
     let value = std.text.join(entries.slice(first, entries.len()), SEPARATOR)
     let provider = PROVIDER
     let name = NAME
