@@ -131,3 +131,64 @@ test "what a user can reach is told from their own libraries and reading" {
         }
     }
 }
+
+priv fn count(table: str, column: str, user: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.unsafe_raw(table)} WHERE ${sql.unsafe_raw(column)} = $user".scalar<i64>()?
+}
+
+priv fn delete(path: str, token: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.delete(path).bearer(token))
+}
+
+test "deleting a user takes what is theirs and nothing of anyone else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin_roles: Vec<str> = ["Admin", "Login"]
+            let plain_roles: Vec<str> = ["Login"]
+            let (boss, admin) = person_with_token("boss", admin_roles)?
+            let (amy, plain) = person_with_token("amy", plain_roles)?
+            let (bea, _) = person_with_token("bea", plain_roles)?
+            add_library(1, "Books", 2, "/books")?
+            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($amy, 1), ($bea, 1)".exec()?
+            kavita.db.store_refresh_token(amy, "one", 1_800_000_000)?
+            let _ = sql"INSERT INTO AppUserSmartFilter (Name, Filter, AppUserId) VALUES ('mine', 'x', $amy), ('theirs', 'x', $bea)".exec()?
+
+            assert delete("/api/users/delete-user?userId=$bea", plain).status == 403
+            assert delete("/api/users/delete-user?userId=999", admin).status == 404
+            assert delete("/api/users/delete-user", admin).status == 404
+            assert delete("/api/users/delete-user?userId=abc", admin).status == 400
+            for value in ["%C3%A9", "%FF", "${"9".repeat(1000)}", "${"é".repeat(1000)}", ""] {
+                assert delete("/api/users/delete-user?userId=$value", admin).status == 400
+            }
+            // Likes are read from the database: a list that is none is left as it is.
+            let _ = sql"PRAGMA foreign_keys = OFF".exec()?
+            for likes in ["[$amy,$bea]", "[é]", "", "x".repeat(100000)] {
+                let _ = sql"INSERT INTO AppUserAnnotation (AppUserId, ChapterId, ContainsSpoiler, Created, CreatedUtc, HighlightCount, LastModified, LastModifiedUtc, LibraryId, PageNumber, SelectedSlotIndex, SeriesId, VolumeId, Likes) VALUES ($bea, 1, 0, '', '', 0, '', '', 1, 0, 0, 1, 1, $likes)".exec()?
+            }
+            let _ = sql"PRAGMA foreign_keys = ON".exec()?
+            assert answered(delete("/api/users/delete-user?userId=$boss", admin))? == "400 Could not delete the user"
+            assert count("AspNetUsers", "Id", boss)? == 1
+
+            assert answered(delete("/api/users/delete-user?userId=$amy", admin))? == "200 "
+            let owned: Vec<(str, str)> = [("AspNetUsers", "Id"), ("AspNetUserRoles", "UserId"), ("AspNetUserTokens", "UserId"), ("AppUserPreferences", "AppUserId"), ("AppUserAuthKey", "AppUserId"), ("AppUserSideNavStream", "AppUserId"), ("AppUserDashboardStream", "AppUserId"), ("AppUserReadingProfiles", "AppUserId"), ("AppUserSmartFilter", "AppUserId"), ("AppUserLibrary", "AppUsersId")]
+            for (table, column) in owned {
+                assert count(table, column, amy)? == 0
+                assert count(table, column, bea)? > 0 || table == "AspNetUserTokens"
+            }
+            assert count("Library", "Id", 1)? == 1
+            assert sql"SELECT count(*) FROM AppUserAnnotation WHERE Likes = ${"[$bea]"}".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM AppUserAnnotation WHERE Likes IN ('[é]', '')".scalar<i64>()? == 2
+            assert get("/api/users/has-library-access?libraryId=1", plain).status == 401
+
+            // A second admin may go, and so may an admin who deletes themself.
+            let (ann, second) = person_with_token("ann", admin_roles)?
+            let _ = sql"UPDATE AspNetUsers SET Created = '2026-02-01 00:00:00' WHERE Id = $ann".exec()?
+            assert answered(delete("/api/users/delete-user?userId=$ann", second))? == "200 "
+            assert count("AspNetUsers", "Id", ann)? == 0
+        }
+    }
+}
