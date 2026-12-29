@@ -1,0 +1,39 @@
+/// The links that invite a user or confirm a change, as Kavita writes them.
+namespace kavita.api
+
+priv const LINK_SAFE: str = "-_.!*()"
+
+/// As .NET's `HttpUtility.UrlEncode`.
+pub fn url_encode(text: str) -> str {
+    let digits: str = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if plain || is_link_safe(b) {
+            out.push_byte(b)
+        } else if b == ' ' {
+            out.push_str("+")
+        } else {
+            let value = b.to_u64()
+            out.push_str("%")
+            out.push_str(digits[value / 16..value / 16 + 1])
+            out.push_str(digits[value % 16..value % 16 + 1])
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_link_safe(b: u8) -> bool {
+    for i in 0..LINK_SAFE.len() {
+        if LINK_SAFE.byte(i) == b { return true }
+    }
+    false
+}
+
+/// `registration/<page>?token=..&email=..`, after the server's address when `with_host`.
+pub fn registration_link(req: http.Request, page: str, token: str, email: str, with_host: bool) -> str needs { sql.Db } fails { sql.Error } {
+    let path = "registration/$page?token=${url_encode(token)}&email=${url_encode(email)}"
+    if !with_host { return path }
+    "${instance_url(req)?}$path"
+}

@@ -2,15 +2,6 @@
 /// value of one that is repeated, and the default where there is none.
 namespace kavita.api
 
-priv fn query_value(req: http.Request, name: str) -> Option<str> {
-    // A query that is not text holds no parameter.
-    let query: str = std.bytes.to_str(req.query()) ?? ""
-    for pair in http.Form.parse(query) {
-        if pair.0.eq_ignore_ascii_case(name) { return .Some(pair.1.clone()) }
-    }
-    .None
-}
-
 /// A parameter's value, or the answer that refuses it.
 pub enum Param<T> {
     Value(T),

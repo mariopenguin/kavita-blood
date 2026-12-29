@@ -37,3 +37,13 @@
   (marked in the code). The original also drops its cache of key lookups; there is none here.
 - Neither server logs anything of its own for these routes.
 - `blood test server/src/api/auth_keys_tests.blood`: 6/6 (first run 5/6: the test's own empty bearer).
+
+## 5.4 Comparator
+- `tests/scenarios/keys.json` (one admin, both servers fresh): 116/116 equal, the original on 5016 and the
+  built server on 5013. `details` of the unreadable-date 500 is ignored (a .NET stack trace there).
+- `tools/compare/compare.py` now masks the key at the end of an `api/opds/` or `Kobo/` address, so the rest
+  of the address is compared.
+- Not covered by it: two users and a read-only one (their accounts need the invite routes of task 6), the
+  `HostName` and `BaseUrl` settings, and the exact date forms (masked as `<time>`). Those are in
+  `auth_keys_tests.blood`, with answers taken from the original by hand.
+- The original opened the database the scenario left here, signed the admin in and listed its 16 keys.

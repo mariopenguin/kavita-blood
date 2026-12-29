@@ -96,7 +96,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
 - [x] 5.2 Crear y borrar
 - [x] 5.3 Renovar una y renovar todas
-- [ ] 5.4 Comparador
+- [x] 5.4 Comparador
+- [ ] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
+- [ ] 5.5b Buscar el mismo error en todo el código
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)
@@ -107,7 +109,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 6.5 Límite de edad
 - [ ] 6.6 Cambiar nombre y correo
 - [ ] 6.7 Cambiar contraseña
-- [ ] 6.8 Invitar y ver el enlace
+- [x] 6.8 Invitar y ver el enlace
 - [ ] 6.9 Confirmar invitación y cambio de correo
 - [ ] 6.10 Contraseña olvidada
 - [ ] 6.11 Reenviar confirmación y resto de rutas
@@ -119,6 +121,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 7.1 Leer
 - [x] 7.2 Guardar, con los límites del original
 - [x] 7.3 Comparador
+- [ ] 7.4a Que una petición enorme de preferencias no pare el servidor
 - [ ] 7.4 Revisión, correcciones y `main`
 
 **8. Cierre**

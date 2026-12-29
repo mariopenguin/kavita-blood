@@ -49,6 +49,13 @@ test "the list of people is for admins, by name, without the pending ones unless
             assert bad.status == 400 && bad.body_text()?.contains("\"includePending\":[\"The value 'yes' is not valid.\"]")
 
             assert answered(get("/api/users/names", admin))? == "200 [\"zed\",\"amy\"]"
+
+            // Text from outside: letters beyond ASCII, a byte that is no text, nothing, very much.
+            assert get("/api/users?includePending=%C3%A9", admin).status == 400
+            assert get("/api/users?includePending=%FF", admin).status != 500
+            assert get("/api/users?include%C3%A9=%FF&=", admin).status == 200
+            assert get("/api/users?includePending=", admin).status == 400
+            assert get("/api/users?includePending=${"é".repeat(5000)}", admin).status != 500
         }
     }
 }

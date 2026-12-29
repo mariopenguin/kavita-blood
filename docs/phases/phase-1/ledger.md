@@ -117,3 +117,10 @@ Task 4: 4.11c approved at e04ab57 (4.11d). Two minors, both given to task 6: MAX
 Memory: a full `blood test` takes up to 6 GB of 16, and several at once got killed. step.sh now takes its turn before testing and tests once, on the merged result. Agents run only their own test files between saves.
 main <- e04ab57 (29 Dec 00:11): tasks 1, 2, 3 and 4 up to 4.11c, 209/209 tests on that exact commit. Still open in task 4: 4.8d, 4.12, 4.13.
 Memory, measured: a full `blood test` peaks at 7.2 GB in one process, also with BLOOD_JOBS=2, so only one full run at a time.
+Night run: 4.11c saved (0f80ecc). Task 6 agent A started from it, worktree task-6a, ports 5015 and 5011, brief task-6-brief.md. Agent B starts when tasks 5 or 7 finish. Ruling: the flaky lockout test is fixed by agent A, by measuring the clock around the request.
+Task 7: 7.1-7.3 saved (c558aac, 34254af, 6caeb0b), 216/218 answers equal; review running (7.4). Task 6 agent B started, worktree task-6b, ports 5017 and 5018.
+Task 7 review at 6caeb0b: 1 Important (one body stalls the server), fixes in task-7-fixes-1.md (7.4a). Deferred minors: "GoTo," and U+00A0 in key bind names, İ in a theme's selector, 400 texts for bodies cut off inside a number, escape or after a comma (json_scan), utf-16 charset answers 415 instead of 500.
+Task 5: 5.1-5.4 saved (b053cd2, 420e99a, d3ffac7, b5b55cd), 116/116 answers equal; review running (5.5). To do before phase 1 closes: db/resync.blood must refresh BaseUrl (setting 9) from appsettings.json at start, as the original does.
+Task 5 review at b5b55cd: 1 Critical (a non-ASCII X-Forwarded header ends the server), fixes in task-5-fixes-1.md (5.5a, and 5.5b, a search for the same mistake everywhere).
+Ruling: forwarded headers are believed from any address, since Blood 0.0.25 gives no peer address; the original only believes loopback and KnownProxies. Only the sender sees the result — revisit if a forwarded value is ever stored or shown to someone else.
+Deferred minors: no limit on key names (as the original), repeated authKeyId in 400 texts, rare date forms, first and last hours of the calendar.
