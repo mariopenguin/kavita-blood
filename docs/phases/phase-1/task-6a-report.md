@@ -29,3 +29,12 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
   the refusal is an empty `400 text/plain`. A `userId` that is no number is a `500` there (with a
   stack trace in the body) and an empty `500` here.
 - Concern: no test reads a page before asking `has-reading-progress`; its true answer is untested.
+
+## 6.3 Delete a user
+- `DELETE /api/users/delete-user` (`db/users_delete.blood`, `db/users_admins.blood`): the row of
+  AspNetUsers goes and the foreign keys take the rest; the user's likes leave others' annotations.
+- Compared with the original: a user with a row in nearly every table that hangs from an account,
+  deleted in both on copies of one database; all 39 changed tables are equal (timestamps aside).
+- Deviation (brief): the first admin and the only confirmed admin are refused, `400`
+  "Could not delete the user" (`generic-user-delete`). The original lets the first admin delete
+  themselves.

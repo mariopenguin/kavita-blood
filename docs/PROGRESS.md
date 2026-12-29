@@ -104,7 +104,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 **6. Gestión de usuarios** (grupo A)
 - [x] 6.1 Listar usuarios y nombres
 - [x] 6.2 Perfil y consultas de acceso
-- [ ] 6.3 Borrar un usuario
+- [x] 6.3 Borrar un usuario
 - [ ] 6.4 Editar roles y bibliotecas
 - [ ] 6.5 Límite de edad
 - [ ] 6.6 Cambiar nombre y correo

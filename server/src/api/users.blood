@@ -176,3 +176,17 @@ priv fn shares(user_id: i64) -> bool needs { sql.Db } fails { sql.Error, Failed 
 priv fn profile_refused() -> http.Response {
     http.Response.empty(400).with_content_type("text/plain")
 }
+
+/// `DELETE /api/users/delete-user`. Unlike the original, the first admin and the last one
+/// cannot be deleted; the refusal is the original's for a deletion that fails.
+pub fn delete_user_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id = match move int_param(req, "userId") {
+        .Value(id) => id,
+        .Refused(response) => return response,
+    }
+    match kavita.db.delete_user(id)? {
+        .Deleted => ok_empty(),
+        .Missing => not_found(),
+        .Protected => text(400, translate("generic-user-delete", kavita.db.locale_of(caller_id)?)),
+    }
+}
