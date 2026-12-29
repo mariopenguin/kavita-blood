@@ -32,98 +32,105 @@ priv enum Saved {
 /// The original then tells the user's other clients (`UserUpdate` over its event hub); that
 /// belongs to the phase with real-time messages, after the save below.
 pub fn update_preferences_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
-    let body = match move read_preferences(req) {
-        .Preferences(found) => found,
+    let schema = schema()
+    let root = match move read_preferences(schema, req) {
+        .Preferences(.Object(found)) => found,
+        .Preferences(_) => fail failed("the body is not an object"),
         .Refused(response) => return response,
     }
     // The original's validation reads every property, the computed `Selector` included, which
     // fails on a theme without a name.
-    let theme = member(body, .Root, "Theme")
-    if theme is .Object(_) && member(theme, .Theme, "Name") is .Null { fail failed("the theme has no name") }
-    let errors = preference_errors(body)
+    let theme = root_value(schema, root, "Theme")
+    if theme is .Object(_) && member(schema, theme, .Theme, "Name") is .Null { fail failed("the theme has no name") }
+    let errors = preference_errors(schema, root)
     if !errors.is_empty() { return validation(errors) }
 
     // Where the original's code fails on a `null`, before it saves anything.
-    let social = member(body, .Root, "SocialPreferences")
-    let kobo = member(body, .Root, "KoboSyncPreferences")
-    if member(social, .Social, "SocialLibraries") is .Null { fail failed("no list of social libraries") }
+    let social = root_value(schema, root, "SocialPreferences")
+    let kobo = root_value(schema, root, "KoboSyncPreferences")
+    if member(schema, social, .Social, "SocialLibraries") is .Null { fail failed("no list of social libraries") }
     for name in ["SyncLibraries", "SyncCollections", "SyncReadingLists"] {
-        if member(kobo, .Kobo, name) is .Null { fail failed("a Kobo list is null") }
+        if member(schema, kobo, .Kobo, name) is .Null { fail failed("a Kobo list is null") }
     }
 
-    let (saved, answered) = sql.tx_write(|mut tx: sql.Tx| -> (Saved, Value) {
-        provide { sql.InTx(tx.id()) } { apply_body(user_id, body)? }
+    let (saved, kept_social) = sql.tx_write(|mut tx: sql.Tx| -> (Saved, Value) {
+        provide { sql.InTx(tx.id()) } { apply_body(schema, user_id, root)? }
     })?
     if saved is .NotTheirs { return bad_request() }
 
+    let at = place_of(schema, .Root, "SocialPreferences")
+    if at < root.len() { root[at] = move kept_social }
     let out = ""
-    push_value(mut out, answered, .Root, false)
+    push_value(mut out, schema, .Object(move root), .Root, false)
     json_text(200, move out)
 }
 
-/// Writes what the original copies from the body, and returns the body as the answer shows
-/// it: with the social libraries the user does not have left out, and nothing else changed.
-priv fn apply_body(user_id: i64, body: Value) -> (Saved, Value) needs { sql.Db } fails { sql.Error, Failed } {
+/// Writes what the original copies from the body, and returns the social preferences as the
+/// answer shows them: with the libraries the user does not have left out. Nothing else in the
+/// answer differs from the body.
+priv fn apply_body(schema: Schema, user_id: i64, root: Vec<Value>) -> (Saved, Value) needs { sql.Db } fails { sql.Error, Failed } {
     let .Some(current) = kavita.db.saved_preferences(user_id)? else { fail failed("the user has no preferences") }
     let libraries = kavita.db.library_ids(user_id)?
     let collections = kavita.db.collection_ids(user_id)?
 
-    let social = member(body, .Root, "SocialPreferences")
-    let kept_social = only(member(social, .Social, "SocialLibraries"), libraries)
-    let social = with_member(move social, .Social, "SocialLibraries", move kept_social)
+    let social = root_value(schema, root, "SocialPreferences")
+    let kept = only(member(schema, social, .Social, "SocialLibraries"), libraries)
+    let social = with_member(schema, move social, .Social, "SocialLibraries", move kept)
 
-    let kobo = member(body, .Root, "KoboSyncPreferences")
-    let managed = int_of(member(kobo, .Kobo, "ManagedCollection"))
+    let kobo = root_value(schema, root, "KoboSyncPreferences")
+    let managed = int_of(member(schema, kobo, .Kobo, "ManagedCollection"))
     if managed > 0 && !collections.contains(managed) { return (.NotTheirs, .Null) }
     if !current.has_kobo { fail failed("the user has no Kobo preferences") }
     let lists = kavita.db.reading_list_ids(user_id)?
-    let kept_libraries = only(member(kobo, .Kobo, "SyncLibraries"), libraries)
-    let kept_collections = only(member(kobo, .Kobo, "SyncCollections"), collections)
-    let kept_lists = only(member(kobo, .Kobo, "SyncReadingLists"), lists)
-    let kobo = with_member(move kobo, .Kobo, "SyncLibraries", move kept_libraries)
-    let kobo = with_member(move kobo, .Kobo, "SyncCollections", move kept_collections)
-    let kobo = with_member(move kobo, .Kobo, "SyncReadingLists", move kept_lists)
+    let kept_libraries = only(member(schema, kobo, .Kobo, "SyncLibraries"), libraries)
+    let kept_collections = only(member(schema, kobo, .Kobo, "SyncCollections"), collections)
+    let kept_lists = only(member(schema, kobo, .Kobo, "SyncReadingLists"), lists)
+    let kobo = with_member(schema, move kobo, .Kobo, "SyncLibraries", move kept_libraries)
+    let kobo = with_member(schema, move kobo, .Kobo, "SyncCollections", move kept_collections)
+    let kobo = with_member(schema, move kobo, .Kobo, "SyncReadingLists", move kept_lists)
 
-    let asked_theme = int_of(member(member(body, .Root, "Theme"), .Theme, "Id"))
+    let asked_theme = int_of(member(schema, root_value(schema, root, "Theme"), .Theme, "Id"))
     let unchanged = (current.theme_id ?? (asked_theme - 1)) == asked_theme
     let theme_id: Option<i64> = if unchanged { .None } else { kavita.db.theme_to_use(asked_theme)? }
 
     let locale: Option<str> = .None
-    if member(body, .Root, "Locale") is .Text(asked) {
+    if root_value(schema, root, "Locale") is .Text(asked) {
         for i in 0..LOCALES.len() {
             if LOCALES[i] == asked { locale = .Some(asked.clone()) }
         }
     }
 
-    let slots = member(body, .Root, "BookReaderHighlightSlots")
-    if !is_writable(slots) { fail failed("a color cannot be written") }
+    let slots_at = place_of(schema, .Root, "BookReaderHighlightSlots")
+    let binds_at = place_of(schema, .Root, "CustomKeyBinds")
+    if slots_at >= root.len() || binds_at >= root.len() { fail failed("a property is missing") }
+    if !is_writable(root[slots_at]) { fail failed("a color cannot be written") }
 
     kavita.db.write_preferences(current.id, kavita.db.PreferencesUpdate {
         theme_id,
-        global_page_layout_mode: int_of(member(body, .Root, "GlobalPageLayoutMode")),
-        blur_unread_summaries: flag_of(member(body, .Root, "BlurUnreadSummaries")),
-        prompt_for_download_size: flag_of(member(body, .Root, "PromptForDownloadSize")),
-        no_transitions: flag_of(member(body, .Root, "NoTransitions")),
-        collapse_series_relationships: flag_of(member(body, .Root, "CollapseSeriesRelationships")),
+        global_page_layout_mode: int_of(root_value(schema, root, "GlobalPageLayoutMode")),
+        blur_unread_summaries: flag_of(root_value(schema, root, "BlurUnreadSummaries")),
+        prompt_for_download_size: flag_of(root_value(schema, root, "PromptForDownloadSize")),
+        no_transitions: flag_of(root_value(schema, root, "NoTransitions")),
+        collapse_series_relationships: flag_of(root_value(schema, root, "CollapseSeriesRelationships")),
         locale,
-        color_scape_enabled: flag_of(member(body, .Root, "ColorScapeEnabled")),
-        data_saver: flag_of(member(body, .Root, "DataSaver")),
-        prompt_for_rereads_after: std.num.max(int_of(member(body, .Root, "PromptForRereadsAfter")), 0),
-        on_deck_progress_days: int_of(member(body, .Root, "OnDeckProgressDays")),
-        on_deck_update_days: int_of(member(body, .Root, "OnDeckUpdateDays")),
-        custom_key_binds: column(member(body, .Root, "CustomKeyBinds"), .KeyBinds),
-        book_reader_highlight_slots: column(slots, .Slots),
-        social_preferences: column(social, .Social),
-        opds_preferences: column(member(body, .Root, "OpdsPreferences"), .Opds),
-        kobo_sync_preferences: column(kobo, .Kobo),
+        color_scape_enabled: flag_of(root_value(schema, root, "ColorScapeEnabled")),
+        data_saver: flag_of(root_value(schema, root, "DataSaver")),
+        prompt_for_rereads_after: std.num.max(int_of(root_value(schema, root, "PromptForRereadsAfter")), 0),
+        on_deck_progress_days: int_of(root_value(schema, root, "OnDeckProgressDays")),
+        on_deck_update_days: int_of(root_value(schema, root, "OnDeckUpdateDays")),
+        custom_key_binds: column(schema, root[binds_at], .KeyBinds),
+        book_reader_highlight_slots: column(schema, root[slots_at], .Slots),
+        social_preferences: column(schema, social, .Social),
+        opds_preferences: column(schema, root_value(schema, root, "OpdsPreferences"), .Opds),
+        kobo_sync_preferences: column(schema, kobo, .Kobo),
     })?
-    (.Done, with_member(body.clone(), .Root, "SocialPreferences", move social))
+    (.Done, move social)
 }
 
 /// The text a column keeps for the value.
-priv fn column(value: Value, kind: Kind) -> str {
+priv fn column(schema: Schema, value: Value, kind: Kind) -> str {
     let out = ""
-    push_value(mut out, value, kind, true)
+    push_value(mut out, schema, value, kind, true)
     out
 }
 

@@ -48,3 +48,13 @@ Concerns:
 - Answers (not stored text) keep the known `std.json` difference: characters such as emoji are written
   literally where ASP.NET escapes them.
 - A `float` sent as a string with a plus sign or leading zeros is refused; the original takes it.
+
+## Fixes 1 (7.4a)
+- Key binds are found by name in a `std.SecureMap`, not by a search through all earlier ones.
+- The path of a refusal is put together only when something is refused; before, a long target name was
+  copied for every key bind under it.
+- The properties of each class are built once per request, and the root is no longer copied whole each time
+  one of its values is read.
+- A `float` in a string is read as .NET parses it; out of range there is a `400`, not a `500`.
+- Evidence (debug test build): 50,000 numbered keys took 23.6 s before and 0.39 s after. The timing and
+  float tests were seen failing on the old code.

@@ -10,3 +10,32 @@ pub fn is_managed_elsewhere(user_id: i64) -> bool needs { sql.Db } fails { sql.E
 pub fn set_age_restriction(user_id: i64, rating: i64, unknowns: bool) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE AspNetUsers SET AgeRestriction = $rating, AgeRestrictionIncludeUnknowns = $unknowns, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
 }
+
+/// Gives the user another name, unless someone has it. The message key says why not.
+pub fn rename_user(user_id: i64, name: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<str> {
+        provide { sql.InTx(tx.id()) } {
+            let problem = name_problem(name)?
+            if problem.is_none() {
+                let upper = normalized(name)
+                let _ = sql"UPDATE AspNetUsers SET UserName = $name, NormalizedUserName = $upper, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
+            }
+            problem
+        }
+    })?
+}
+
+/// Stores the hash of a new password. When `checked` is given, only if the password was checked
+/// against the hash the user still has. Without `end_sessions` the stamp stays.
+pub fn change_password(user_id: i64, hash: str, checked: Option<str>, end_sessions: bool) -> bool needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            let still = match checked {
+                .Some(before) => sql"SELECT count(*) FROM AspNetUsers WHERE Id = $user_id AND COALESCE(PasswordHash, '') = $before".scalar<i64>()? > 0,
+                .None => true,
+            }
+            if still { set_password(user_id, hash, end_sessions)? }
+            still
+        }
+    })?
+}
