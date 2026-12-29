@@ -229,7 +229,7 @@ test "an old hash is replaced once its password has been given, and signs old to
     }
 }
 
-test "the refresh token a sign-in answers is stored, beside that of the other sessions" {
+test "each sign-in answers a refresh token of its own session, and writes none" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("login")?
         let dir = t.path().clone()
@@ -240,13 +240,16 @@ test "the refresh token a sign-in answers is stored, beside that of the other se
             let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
             let first = refresh_token_in(login_body(named("Kim", "Passw0rd!")))?
             let second = refresh_token_in(login_body(named("Kim", "Passw0rd!")))?
-            let stored = sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $kim".scalar<str>()?
+            let stamp = stamp_of(kim)?
             let now = std.sys.Clock.wall().ns / 1_000_000_000
-            let entries = stored.split(";")
-            assert entries.len() == 2
-            assert kavita.auth.refresh_token_matches(entries[0], first, now)
-            assert kavita.auth.refresh_token_matches(entries[1], second, now)
-            assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 1
+            let a = kavita.auth.read_refresh_token(first, stamp, settings().token_key, now)
+            let b = kavita.auth.read_refresh_token(second, stamp, settings().token_key, now)
+            assert a is .Some(_) && b is .Some(_)
+            if a is .Some(one) {
+                assert one.user_id == kim && one.generation == 0
+                if b is .Some(other) { assert other.generation == 0 && other.session != one.session }
+            }
+            assert sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()? == 0
         }
     }
 }

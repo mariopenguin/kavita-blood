@@ -228,7 +228,8 @@ one in `login_review_tests.blood`.
 (`api/routes.blood`), and its path to the list in the test "only the routes that hash or check a
 password go to the workers". Nothing else: the worker runs the same `respond` as the server thread.
 
-- On the workers: `register`, `login`, `confirm-email`. Task 6's password changes must be added.
+- On the workers: `register`, `login`, `confirm-email`, `confirm-password-reset` (moved with
+  4.8d-3, when it reached the development branch). Later password changes must be added.
 - `password_workers.blood`: up to four threads (three on four cores), room for 64 requests queued,
   running or unwritten. Each job opens its own connection, `trusted`, which skips SQLite's walk of
   the whole file that start-up has already done.
@@ -251,3 +252,36 @@ Concerns
 - 64 requests that nobody waits for delay or refuse real sign-ins for about two seconds; a steady
   flood keeps sign-in closed. Other requests are not affected.
 - The server thread can wait in SQLite's busy handler while a worker writes (milliseconds).
+
+### 4.8d-3 Measured
+`tools/compare/stall.sh [PORT] [BINARY]`, about 20 s plus the build. Worst `/api/health`, 4 cores:
+
+| | before | after |
+|---|---|---|
+| idle | 6.8 ms | 5.9 ms |
+| 50 sign-ins at once | 4462.0 ms | 28.8 ms |
+| 40 clients that hung up | 3492.4 ms | 16.1 ms |
+| 60 pipelined sign-ins | 5774.7 ms | 8.7 ms |
+
+All sign-ins answered 200. "After" is the build with the reset route on the workers.
+`confirm-password-reset` against the original: `tests/scenarios/password-reset.json`, 6/6 equal
+(refusals only: a good token cannot be read without e-mail).
+
+Also: `sender` (`api/login.blood`) copied the rest of `X-Forwarded-For` at every comma. It now makes
+one pass; the test gives it 8192 commas under an allocation budget (seen failing).
+
+## Signed refresh tokens (4.11e)
+Replaces the list of hashes of 4.11c.
+- `auth/refresh_token.blood`: `<session>.<generation>.<user>.<issued>.<mac>`, HMAC-SHA-256 with the token key
+  over a label, the four fields and the security stamp. Opening a session writes nothing.
+- `db/refresh_tokens.blood`: a renewal checks and stores `<session>:<generation>:<issued>` in one write
+  transaction; a session with no entry is accepted. Expired and unreadable entries go at each write, and the
+  least recently renewed beyond 500. No old form is read.
+- Seen failing first: 300 `refresh-account` calls wrote rows. Then: ten uses at once (one wins), old
+  generation, each field changed, other user, stamp or key, other tokens in its place, expiry, damaged and
+  not UTF-8 values, hostile tokens up to 1 MB, the largest generation (cannot be renewed).
+- Compare (original on 5016, this server on 5013): `sessions.json` 11/11, `account.json` 123/123. The
+  original, started on a copy of our database with entries in it, signed in and renewed (200, 200).
+- Concern: a session dropped from the 500 entries accepts an older generation again while that token is
+  under 30 days old, as the requirements allow. The same after `forget_sessions` cannot happen: the stamp
+  has changed.

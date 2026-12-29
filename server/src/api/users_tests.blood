@@ -154,7 +154,7 @@ test "deleting a user takes what is theirs and nothing of anyone else" {
             let (bea, _) = person_with_token("bea", plain_roles)?
             add_library(1, "Books", 2, "/books")?
             let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($amy, 1), ($bea, 1)".exec()?
-            kavita.db.store_refresh_token(amy, "one", 1_800_000_000)?
+            let _ = kavita.db.use_refresh_token(amy, "s", 0, 1_800_000_000)?
             let _ = sql"INSERT INTO AppUserSmartFilter (Name, Filter, AppUserId) VALUES ('mine', 'x', $amy), ('theirs', 'x', $bea)".exec()?
 
             assert delete("/api/users/delete-user?userId=$bea", plain).status == 403
@@ -274,6 +274,42 @@ test "an admin changes an account, all of it or nothing" {
             assert !account_of(amy)?.ends_with("STAMP-amy")
             assert account_of(amy)?.contains(" roles 2,7 libraries - ")
             assert get("/api/account", amy_token).status == 401
+        }
+    }
+}
+
+priv fn age_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT AgeRestriction || ' ' || AgeRestrictionIncludeUnknowns || ' ' || SecurityStamp FROM AspNetUsers WHERE Id = $user".scalar<str>()?
+}
+
+test "people restrict what they see, when they may" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("age")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (boss, admin) = person_with_token("boss", ["Admin"])?
+            let (amy, may) = person_with_token("amy", ["Login", "Change Restriction"])?
+            let (bea, may_not) = person_with_token("bea", ["Login"])?
+            let (_, reader) = person_with_token("ro", ["Login", "Change Restriction", "Read Only"])?
+            let path = "/api/account/update/age-restriction"
+
+            assert post_as(path, "", "{}").status == 401
+            assert post_as(path, reader, "{}").status == 400
+            assert answered(post_as(path, may_not, "{\"ageRating\":8}"))? == "400 You are not permitted to this operation"
+            assert answered(post_as(path, may, "{\"ageRating\":8,\"includeUnknowns\":true}"))? == "200 "
+            assert age_of(amy)? == "8 1 STAMP-amy"
+            for body in ["{\"ageRating\":99}", "{\"ageRating\":\"é\"}", "{\"ageRating\":\"\"}", "{\"ageRating\":${"9".repeat(100000)}}", "{\"includeUnknowns\":\"true\"}", "{\"ageRating\":null}", "é", "", "null"] {
+                assert post_as(path, may, body).status == 400
+            }
+            assert raw_post(path, "{\"ageRating\":\"", "\"}") < 500
+            assert age_of(amy)? == "8 1 STAMP-amy"
+            assert answered(post_as(path, may, "{}"))? == "200 "
+            assert age_of(amy)? == "0 0 STAMP-amy"
+            assert answered(post_as(path, admin, "{\"ageRating\":3,\"includeUnknowns\":false}"))? == "200 "
+            assert age_of(boss)? == "-1 1 STAMP-boss"
+            assert age_of(bea)? == "-1 0 STAMP-bea"
         }
     }
 }

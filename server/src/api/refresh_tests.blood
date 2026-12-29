@@ -29,7 +29,18 @@ priv fn account_again(token: str, cookie: str) -> http.TestRes needs { http.Exch
 }
 
 priv fn stored_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
-    sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $user".scalar<str>()?
+    sql"SELECT Value FROM AspNetUserTokens WHERE UserId = $user".scalar_opt<str>()? ?? ""
+}
+
+priv fn rows() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM AspNetUserTokens".scalar<i64>()?
+}
+
+priv fn renew_raw(token: str, refresh: [u8]) -> u16 needs { http.Exchange } {
+    let bytes = std.bytes.of_str("{\"token\":${std.json.encode(token)},\"refreshToken\":\"")
+    for i in 0..refresh.len() { bytes.push(refresh[i]) }
+    for i in 0..2 { bytes.push("\"}".byte(i)) }
+    http.call_exchange(http.TestReq.post("/api/account/refresh-token").header("Content-Type", "application/json").body_bytes(bytes.view_of())).status
 }
 
 /// A token as the server would have issued `days` ago, with `stamp` or else the user's own.
@@ -162,6 +173,71 @@ test "two devices stay signed in until the security stamp changes" {
             let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'NEWSTAMP' WHERE Id = $kim".exec()?
             assert said(renew(renew_body(phone.token, phone.refresh)))? == INVALID
             assert said(renew(renew_body(desk.token, desk.refresh)))? == INVALID
+        }
+    }
+}
+
+test "opening sessions writes nothing, and however many there are an idle one still renews" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let _ = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let idle = held(login_body(named("Kim", "Passw0rd!")))?
+            let busy = held(login_body(named("Kim", "Passw0rd!")))?
+            for _ in 0..300 {
+                assert account_again(busy.token, "").status == 200
+            }
+            assert rows()? == 0
+            assert renew(renew_body(idle.token, idle.refresh)).status == 200
+            assert rows()? == 1
+        }
+    }
+}
+
+test "no refresh token sent by a stranger is accepted or ends the server" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let kim = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let mine = held(login_body(named("Kim", "Passw0rd!")))?
+            let link = kavita.auth.new_link_token(.Invite, kim, "STAMP", "", 1_800_000_000)?
+            let hostile: Vec<str> = ["", "é", "é".repeat(100), "a.é.é.é.é", ".".repeat(10_000), "x".repeat(1_000_000), "é.0.1.1.é", mine.token.clone(), link]
+            for value in hostile {
+                assert said(renew(renew_body(mine.token, value)))? == INVALID
+            }
+            let odd: Vec<u8> = [0xff, 0x2e, 0xff]
+            assert renew_raw(mine.token, odd.view_of()) != 200
+            assert renew(renew_body(mine.token, mine.refresh)).status == 200
+        }
+    }
+}
+
+test "a token of another user, or another token in its place, renews nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("refresh")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let _ = person("Kim", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            let _ = person("Ann", kavita.auth.hash_password("Passw0rd!")?, roles)?
+            // The same stamp, so that only the user in the token tells them apart.
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'SHARED'".exec()?
+            let kim = held(login_body(named("Kim", "Passw0rd!")))?
+            let ann = held(login_body(named("Ann", "Passw0rd!")))?
+            assert said(renew(renew_body(kim.token, ann.refresh)))? == INVALID
+            assert said(renew(renew_body(kim.token, kim.token)))? == INVALID
+            assert renew(renew_body(kim.token, kim.refresh)).status == 200
+            assert renew(renew_body(ann.token, ann.refresh)).status == 200
         }
     }
 }

@@ -1,13 +1,13 @@
-/// The answer that signs a client in: the user with a fresh pair of tokens. The refresh token is
-/// stored, beside those of the user's other sessions, before it is handed out.
+/// The answer that signs a client in: the user with a fresh pair of tokens. The refresh token opens
+/// a session of its own, which is written nowhere.
 namespace kavita.api
 
 pub fn session_answer(user: kavita.db.UserRow, form: DateForm, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
     let token = access_token(user, token_key)?
-    let refresh_token = kavita.auth.new_refresh_token() catch {
+    let session = kavita.auth.new_session() catch {
         std.os.Errno { .. } => fail failed("no random bytes"),
     }
-    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
+    let refresh_token = kavita.auth.refresh_token(session, 0, user.id, user.security_stamp.clone() ?? "", token_key, unix_now())
     account_json(user, .Some(Tokens { token, refresh_token }), form)?
 }
 
