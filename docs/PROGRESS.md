@@ -99,11 +99,13 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.4 Comparador
 - [ ] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
 - [ ] 5.5b Buscar el mismo error en todo el código
+- [x] 5.5a Correcciones de la revisión: cabeceras, fecha, nombres y BaseUrl
+- [ ] 5.5b El mismo fallo en el resto del código
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)
 - [x] 6.1 Listar usuarios y nombres
-- [ ] 6.2 Perfil y consultas de acceso
+- [x] 6.2 Perfil y consultas de acceso
 - [ ] 6.3 Borrar un usuario
 - [ ] 6.4 Editar roles y bibliotecas
 - [ ] 6.5 Límite de edad
@@ -111,7 +113,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 6.7 Cambiar contraseña
 - [x] 6.8 Invitar y ver el enlace
 - [x] 6.9 Confirmar invitación y cambio de correo
-- [ ] 6.10 Contraseña olvidada
+- [x] 6.10 Contraseña olvidada
 - [ ] 6.11 Reenviar confirmación y resto de rutas
 - [ ] 6.12 Un usuario normal recibe un rechazo en cada ruta de administración
 - [ ] 6.13 Comparador

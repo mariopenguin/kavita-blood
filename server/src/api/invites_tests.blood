@@ -226,3 +226,81 @@ test "no value of a confirmation ends the server or gets anything" {
         }
     }
 }
+
+priv fn reset_body(email: str, sent: str) -> str {
+    "{\"email\":\"$email\",\"token\":\"$sent\",\"password\":\"Passw0rd!\"}"
+}
+
+priv fn forgot(email: str) -> str needs { http.Exchange } fails { std.Malformed } {
+    line(post_as("/api/account/forgot-password?email=$email", "", ""))?
+}
+
+test "a forgotten password is reset once, by the link the database holds" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("forgot")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let _ = invite_setup()?
+            let roles: Vec<str> = ["Login"]
+            let kim = kavita.db.create_user("kim", "kim@x.org", "hash", roles)?
+            assert forgot("nobody@x.org")? == "200 An email will be sent to the email if it exists in our database"
+            assert forgot("kim@x.org")? == "401 You are not permitted to this operation"
+            assert forgot("")?.contains("The email field is required.")
+            let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) SELECT $kim, Id FROM AspNetRoles WHERE Name = 'Change Password'".exec()?
+            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 0 WHERE Id = $kim".exec()?
+            assert forgot("kim@x.org")? == "400 You must confirm your email first"
+            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 1 WHERE Id = $kim".exec()?
+            assert forgot("KIM@x.org")? == "200 Email is not enabled on this server. You cannot perform this action."
+
+            let token = kavita.db.link_token_of(kim)?
+            let reset = "/api/account/confirm-password-reset"
+            let bad = "400 Your credentials are not correct"
+            assert line(post_as(reset, "", reset_body("nobody@x.org", token)))? == bad
+            assert line(post_as(reset, "", reset_body("boss@x.org", token)))? == bad
+            assert line(post_as(reset, "", reset_body("kim@x.org", "x")))? == bad
+            assert line(post_as("/api/account/confirm-email", "", "{\"email\":\"kim@x.org\",\"token\":\"$token\",\"password\":\"Passw0rd!\",\"username\":\"kim\"}"))? == "400 Invalid email confirmation"
+            assert line(post_as(reset, "", reset_body("kim@x.org", token)))? == "200 Password Updated"
+            let .Some(user) = kavita.db.user_by_id(kim)? else {
+                assert false
+                return
+            }
+            assert kavita.auth.verify_password(user.password_hash ?? "", "Passw0rd!")
+            assert line(post_as(reset, "", reset_body("kim@x.org", token)))? == bad
+        }
+    }
+}
+
+test "no value of a forgotten password ends the server or gets anything" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hostile")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let _ = invite_setup()?
+            let roles: Vec<str> = ["Login", "Change Password"]
+            let kim = kavita.db.create_user("kim", "kim@x.org", "hash", roles)?
+            assert forgot("kim@x.org")?.starts_with("200 ")
+            let token = kavita.db.link_token_of(kim)?
+            let reset = "/api/account/confirm-password-reset"
+            for value in hostile() {
+                let sent = post_as(reset, "", "{\"email\":\"kim@x.org\",\"token\":\"$value\",\"password\":\"Passw0rd!\"}")
+                assert sent.status == 400
+                assert post_as(reset, "", "{\"email\":\"$value\",\"token\":\"$token\",\"password\":\"Passw0rd!\"}").status == 400
+                assert post_as(reset, "", "{\"email\":\"a@x.org\",\"token\":\"x\",\"password\":\"$value\"}").status == 400
+            }
+            for query in ["%C3%A9", "%FF", "", "a".repeat(20_000), "%", "é"] {
+                let status = post_as("/api/account/forgot-password?email=$query", "", "").status
+                assert status == 200 || status == 400 || status == 414
+            }
+            assert raw_post(reset, "{\"email\":\"kim@x.org\",\"token\":\"", "\",\"password\":\"Passw0rd!\"}") == 400
+            let .Some(user) = kavita.db.user_by_id(kim)? else {
+                assert false
+                return
+            }
+            assert user.password_hash == .Some("hash")
+        }
+    }
+}

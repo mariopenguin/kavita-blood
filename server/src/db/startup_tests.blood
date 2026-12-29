@@ -148,7 +148,7 @@ priv fn write_settings(dir: str, port: str, addresses: str, cache: str) needs { 
     std.sys.write_text(std.path.join(dir, "appsettings.json"), "{\"TokenKey\":\"$OWN\",\"Port\":$port,\"IpAddresses\":\"$addresses\",\"Cache\":$cache}")?
 }
 
-test "the five rows that appsettings and the folder decide are brought up to date, and nothing else" {
+test "the rows that appsettings and the folder decide are brought up to date, and nothing else" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("db")?
         let made_at = t.path().clone()
@@ -445,5 +445,32 @@ test "a backup name is not taken while a side file of it is there" {
         }
         assert started(dir) == "ok"
         for name in orphans { assert std.sys.Fs.read_text(std.path.join(backups, name))? == "planted" }
+    }
+}
+
+priv fn base_url_rows(db: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let conn = bsqlite.Database.open_rw(db)?
+    defer bsqlite.Database.close(move conn)
+    let found = conn.query("SELECT COUNT(*) || ' ' || MIN(Value) FROM ServerSetting WHERE Key = 9")?
+    if found.cell(0, 0) is .Some(value) { return shown(value) }
+    "none"
+}
+
+test "the base URL of appsettings is brought into the database at every start" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("db")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let settings = std.path.join(dir, "appsettings.json")
+        std.sys.write_text(settings, "{\"TokenKey\":\"$OWN\",\"BaseUrl\":\"books\"}")?
+        assert started(dir) == "ok"
+        let db = std.path.join(dir, "kavita.db")
+        assert base_url_rows(db)? == "'1 /books/'"
+        std.sys.write_text(settings, "{\"TokenKey\":\"$OWN\",\"BaseUrl\":\"/kav/\"}")?
+        assert started(dir) == "ok"
+        assert base_url_rows(db)? == "'1 /kav/'"
+        std.sys.write_text(settings, "{\"TokenKey\":\"$OWN\"}")?
+        assert started(dir) == "ok"
+        assert base_url_rows(db)? == "'1 /'"
     }
 }
