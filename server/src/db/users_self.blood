@@ -1,0 +1,12 @@
+/// What people change of their own account, and what a password change writes.
+namespace kavita.db
+
+/// Whether the single sign-on service decides about this user.
+pub fn is_managed_elsewhere(user_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let provider = sql"SELECT IdentityProvider FROM AspNetUsers WHERE Id = $user_id".scalar_opt<i64>()? ?? 0
+    provider == 1 && users_are_synced()?
+}
+
+pub fn set_age_restriction(user_id: i64, rating: i64, unknowns: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET AgeRestriction = $rating, AgeRestrictionIncludeUnknowns = $unknowns, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
+}
