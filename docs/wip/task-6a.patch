@@ -1,0 +1,3244 @@
+diff --git a/docs/PROGRESS.md b/docs/PROGRESS.md
+index 873f907..64418a3 100644
+--- a/docs/PROGRESS.md
++++ b/docs/PROGRESS.md
+@@ -96,18 +96,20 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
+ - [x] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
+ - [x] 5.2 Crear y borrar
+ - [x] 5.3 Renovar una y renovar todas
+-- [ ] 5.4 Comparador
++- [x] 5.4 Comparador
++- [ ] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
++- [ ] 5.5b Buscar el mismo error en todo el código
+ - [ ] 5.5 Revisión, correcciones y `main`
+ 
+ **6. Gestión de usuarios** (grupo A)
+-- [ ] 6.1 Listar usuarios y nombres
++- [x] 6.1 Listar usuarios y nombres
+ - [ ] 6.2 Perfil y consultas de acceso
+ - [ ] 6.3 Borrar un usuario
+ - [ ] 6.4 Editar roles y bibliotecas
+ - [ ] 6.5 Límite de edad
+ - [ ] 6.6 Cambiar nombre y correo
+ - [ ] 6.7 Cambiar contraseña
+-- [ ] 6.8 Invitar y ver el enlace
++- [x] 6.8 Invitar y ver el enlace
+ - [ ] 6.9 Confirmar invitación y cambio de correo
+ - [ ] 6.10 Contraseña olvidada
+ - [ ] 6.11 Reenviar confirmación y resto de rutas
+@@ -119,6 +121,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
+ - [x] 7.1 Leer
+ - [x] 7.2 Guardar, con los límites del original
+ - [x] 7.3 Comparador
++- [ ] 7.4a Que una petición enorme de preferencias no pare el servidor
+ - [ ] 7.4 Revisión, correcciones y `main`
+ 
+ **8. Cierre**
+diff --git a/docs/phases/agent-rules.md b/docs/phases/agent-rules.md
+index e87fd44..02cc7b0 100644
+--- a/docs/phases/agent-rules.md
++++ b/docs/phases/agent-rules.md
+@@ -8,11 +8,13 @@ Project: a GPL-3.0 port of the GPL-3.0 book server Kavita v0.9.2 to the Blood la
+ - Original source: /home/user/kavita-blood/.reference/src/kavita. The original running: `tools/reference/start.sh PORT`, with your own port only. It prints the pid; stop only that pid. To try odd database contents, stop it, change a copy with Python's sqlite3, start it on the copy.
+ - Blood: `export PATH=$HOME/.blood/bin:$PATH`; /root/.blood/toolchains/v0.0.25/share/skill/SKILL.md and its references; `blood show --sig NAME`; library source in /home/user/kavita-blood/.reference/src/blood. Do not write Blood from memory.
+ - A failed index, slice or overflow ends the whole server. Never do those on data from a request or the database.
++  Cutting text by position also ends it when the cut falls inside a character: `é` in a header did exactly that. Every value from outside gets a test with `é`, a raw 0xFF byte, an empty text and a very long one. Work on a list never searches the whole list for each item.
+ 
+ **Saving**
+ - The session can stop at any moment and only saved work survives. A step is about ten minutes of work; split one that grows and add a line for the rest in docs/PROGRESS.md.
+ - Tests first, seen failing. Each step ends green, with its box ticked in docs/PROGRESS.md and your report updated in the same commit (short: what was built, evidence, quirks, concerns).
+-- Save with `tools/step.sh -m "Message" -m "Trailers"` from your worktree. It checks, tests, commits, merges into the development branch and pushes; it is the only way you push. It takes some minutes: run it in the background if your timeout is shorter, and wait for its result.
++- Never run a full `blood test` or `blood build` of your own outside a turn: one takes up to 7 GB, and the system kills them when two overlap. Between saves run only your files (`blood test PATH`); build the server as `flock /home/user/kavita-blood/.git/step.lock blood build ...`, and never call step.sh inside that lock. "Killed" means memory: run it again.
++- Save with `tools/step.sh -m "Message" -m "Trailers"` from your worktree. It checks, tests, commits, merges into the development branch and pushes; it is the only way you push. It waits its turn, which can take 10 minutes or more: run it in the background if your timeout is shorter, and wait for its result.
+ - Exit 3 means committed but not merged. Run `git merge claude/exciting-allen-vpty7j` in your worktree, resolve keeping both sides, rerun check and tests, and try again. If it still fails, stop and report.
+ - Commit messages end with the attribution lines your session gives you.
+ 
+@@ -21,7 +23,7 @@ Project: a GPL-3.0 port of the GPL-3.0 book server Kavita v0.9.2 to the Blood la
+ - Nothing from a password, token, key or body is logged. SQL values only as parameters.
+ - Compare new answers with the original (status, body, content type) and keep the scenarios for tools/compare in a file of your own under tests/scenarios.
+ - Never edit /home/user/price-tracker, or /home/user/kavita-blood directly. Temporary files go in a folder of your own under /tmp/claude-0/s/019113292276/scratchpad.
+-- The machine has 4 cores shared with three other agents: use one, and put timeouts on commands.
++- The machine has 4 cores shared with other agents: use one, and put timeouts on commands.
+ - No pull requests, no touching `main`, no switching branches, no subagents, no weakening a test to get green. If something is unclear or impossible in Blood 0.0.25, save what is green and report NEEDS_CONTEXT or BLOCKED.
+ 
+ **Reply** in under 12 lines: status (DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT, BLOCKED), steps saved with commit hashes, a one-line test summary, how many answers equal the original's, concerns.
+diff --git a/docs/phases/phase-1/ledger.md b/docs/phases/phase-1/ledger.md
+index fb3bfc2..49749b0 100644
+--- a/docs/phases/phase-1/ledger.md
++++ b/docs/phases/phase-1/ledger.md
+@@ -117,3 +117,10 @@ Task 4: 4.11c approved at e04ab57 (4.11d). Two minors, both given to task 6: MAX
+ Memory: a full `blood test` takes up to 6 GB of 16, and several at once got killed. step.sh now takes its turn before testing and tests once, on the merged result. Agents run only their own test files between saves.
+ main <- e04ab57 (29 Dec 00:11): tasks 1, 2, 3 and 4 up to 4.11c, 209/209 tests on that exact commit. Still open in task 4: 4.8d, 4.12, 4.13.
+ Memory, measured: a full `blood test` peaks at 7.2 GB in one process, also with BLOOD_JOBS=2, so only one full run at a time.
++Night run: 4.11c saved (0f80ecc). Task 6 agent A started from it, worktree task-6a, ports 5015 and 5011, brief task-6-brief.md. Agent B starts when tasks 5 or 7 finish. Ruling: the flaky lockout test is fixed by agent A, by measuring the clock around the request.
++Task 7: 7.1-7.3 saved (c558aac, 34254af, 6caeb0b), 216/218 answers equal; review running (7.4). Task 6 agent B started, worktree task-6b, ports 5017 and 5018.
++Task 7 review at 6caeb0b: 1 Important (one body stalls the server), fixes in task-7-fixes-1.md (7.4a). Deferred minors: "GoTo," and U+00A0 in key bind names, İ in a theme's selector, 400 texts for bodies cut off inside a number, escape or after a comma (json_scan), utf-16 charset answers 415 instead of 500.
++Task 5: 5.1-5.4 saved (b053cd2, 420e99a, d3ffac7, b5b55cd), 116/116 answers equal; review running (5.5). To do before phase 1 closes: db/resync.blood must refresh BaseUrl (setting 9) from appsettings.json at start, as the original does.
++Task 5 review at b5b55cd: 1 Critical (a non-ASCII X-Forwarded header ends the server), fixes in task-5-fixes-1.md (5.5a, and 5.5b, a search for the same mistake everywhere).
++Ruling: forwarded headers are believed from any address, since Blood 0.0.25 gives no peer address; the original only believes loopback and KnownProxies. Only the sender sees the result — revisit if a forwarded value is ever stored or shown to someone else.
++Deferred minors: no limit on key names (as the original), repeated authKeyId in 400 texts, rare date forms, first and last hours of the calendar.
+diff --git a/docs/phases/phase-1/task-5-fixes-1.md b/docs/phases/phase-1/task-5-fixes-1.md
+new file mode 100644
+index 0000000..50215fd
+--- /dev/null
++++ b/docs/phases/phase-1/task-5-fixes-1.md
+@@ -0,0 +1,14 @@
++# Task 5, fixes 1
++
++From the security review at b5b55cd. Tests first, seen failing. Two steps, saved one after the other.
++
++## 5.5a
++1. **Critical: a header ends the server.** `forwarded` in api/auth_keys.blood cuts text inside a multi-byte character. `X-Forwarded-Host` or `X-Forwarded-Proto` with `é` or a raw 0xFF byte stops the process. Such a header counts as absent. Test both headers with both values, in a real request.
++2. **Malformed forwarded hosts** (`a:b`, `[::1`, `:80`, `a:80:90`) fall back to `Host`, as in the original: a name or a closed `[...]`, then optionally `:` and digits. A quoted `"q"` is used as `q`.
++3. **Offset of the expiry date** in the answer: use the zone's offset on that date, not today's (`TZ=America/New_York`, `2031-07-05T10:00:00+02:00` answers `-04:00`).
++4. `rotate-all-keys` does not read `Name`, which it does not need. Creating a key compares only names of equal length.
++5. **BaseUrl at start:** db/resync.blood refreshes setting 9 from appsettings.json as the original does.
++
++## 5.5b: the same mistake elsewhere
++Go through every place in server/ and native/ (tests aside) that cuts text or bytes by position, indexes a list, or converts or adds numbers without a check, and decide whether a request, the database, a file or a setting can reach it with a bad value. List them in the report in a table: place, where the value comes from, why it is safe or what you changed. Fix the unsafe ones, each with a test that sends the bad value. For text that is walked byte by byte, prefer working on bytes or one shared helper that returns an option.
++Files that other agents are changing now (login.blood, main.blood, key_access.blood, preferences_body.blood, users*, invites*, db/sign_ins.blood): only report, with file and line, and do not edit.
+diff --git a/docs/phases/phase-1/task-5-report.md b/docs/phases/phase-1/task-5-report.md
+index 148fdc0..6449886 100644
+--- a/docs/phases/phase-1/task-5-report.md
++++ b/docs/phases/phase-1/task-5-report.md
+@@ -37,3 +37,13 @@
+   (marked in the code). The original also drops its cache of key lookups; there is none here.
+ - Neither server logs anything of its own for these routes.
+ - `blood test server/src/api/auth_keys_tests.blood`: 6/6 (first run 5/6: the test's own empty bearer).
++
++## 5.4 Comparator
++- `tests/scenarios/keys.json` (one admin, both servers fresh): 116/116 equal, the original on 5016 and the
++  built server on 5013. `details` of the unreadable-date 500 is ignored (a .NET stack trace there).
++- `tools/compare/compare.py` now masks the key at the end of an `api/opds/` or `Kobo/` address, so the rest
++  of the address is compared.
++- Not covered by it: two users and a read-only one (their accounts need the invite routes of task 6), the
++  `HostName` and `BaseUrl` settings, and the exact date forms (masked as `<time>`). Those are in
++  `auth_keys_tests.blood`, with answers taken from the original by hand.
++- The original opened the database the scenario left here, signed the admin in and listed its 16 keys.
+diff --git a/docs/phases/phase-1/task-6-brief.md b/docs/phases/phase-1/task-6-brief.md
+index 3e6efb3..f0582ec 100644
+--- a/docs/phases/phase-1/task-6-brief.md
++++ b/docs/phases/phase-1/task-6-brief.md
+@@ -18,3 +18,4 @@ Requirements: "Task 6" and "Global Constraints" in plan.md, and steps 6.1 to 6.1
+ - E-mail is never sent; the answer carries the link where the original does that without a mail server. Never log the link.
+ - Every admin route refuses an ordinary user and a read-only admin exactly as the original does.
+ - Two admins changing the same user at once: one consistent result, no lost rows.
++- First, on its own commit (agent A): the test "the fifth wrong password locks the account for ten minutes" in api/login_tests.blood allows 2 s for the password check and fails on a busy machine. Read the clock before and after the request and assert that the lock ends between before + 600 s and after + 600 s; do not just widen the margin.
+diff --git a/docs/phases/phase-1/task-6a-report.md b/docs/phases/phase-1/task-6a-report.md
+index 047dc98..3b8a92b 100644
+--- a/docs/phases/phase-1/task-6a-report.md
++++ b/docs/phases/phase-1/task-6a-report.md
+@@ -15,3 +15,9 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
+ - `name_problem(name) -> Option<str>`: `invalid-username` or `username-taken`, the original's message keys.
+ - `set_password(user_id, hash, end_sessions)`: stores a hash; with `end_sessions`, new stamp and no sessions.
+ - `renew_security_stamp(user_id)`: new stamp and no sessions, in one transaction (joins the caller's).
++
++## 6.1 The list and the names
++- `GET users` (admin; `includePending`) and `GET users/names`: `api/users.blood`, `db/users_list.blood`,
++  `api/query.blood` (query parameters as ASP.NET binds them).
++- The original's projection fills only id, name, type, last scan and folders of each library; the rest are
++  the defaults of its class. Roles come in the order they were given, not by role id.
+diff --git a/docs/phases/phase-1/task-6b-report.md b/docs/phases/phase-1/task-6b-report.md
+new file mode 100644
+index 0000000..d01abef
+--- /dev/null
++++ b/docs/phases/phase-1/task-6b-report.md
+@@ -0,0 +1,42 @@
++# Task 6, agent B: invitations and links (steps 6.8 to 6.11)
++
++## Tokens in links
++
++**The original.** Invitation, e-mail change and password reset tokens are ASP.NET data
++protection tokens: encrypted, holding the time, the user, the security stamp and a purpose,
++good for one day. Nothing but a new stamp makes one useless. An invitation and an e-mail change
++share one purpose, the new address is not part of the token, and `confirm-email-update` finds
++its user by comparing the token with `AspNetUsers.ConfirmationToken` in SQL.
++
++**Here** (`server/src/auth/link_token.blood`):
++- `<purpose>.<user id>.<issued>.<32 random letters and digits>.<SHA-256 of stamp and new address>`,
++  only characters a URL keeps as they are.
++- Kept whole in `AspNetUsers.ConfirmationToken`; no new table or column, the original still opens
++  the file. A token is accepted only if it equals the stored one (`std.crypto.ct_eq`), so no
++  signing key is needed and the parts it states can be believed.
++- One purpose (invitation, e-mail change, password reset), one user, one day.
++- Single use and void after a stamp change: using a token changes the stamp.
++- The user is found by id or e-mail, never by comparing tokens in SQL.
++
++**Differences from the original, all stricter**
++- A newer link replaces the older one (the column holds one).
++- An invitation token does not confirm an e-mail change, nor the other way round. In the original
++  the holder of an e-mail change link can also set the account's password with `confirm-email`.
++- An e-mail change token holds only for the address it was made for. In the original whoever has
++  the link can set any address.
++
++**For agent A (`update/email`)**: store
++`kavita.auth.new_link_token(.EmailChange, user_id, stamp, new_email, now)` in `ConfirmationToken`,
++with the user's current stamp; `confirm-email-update` accepts nothing else.
++
++## 6.8 Invite and see the link
++
++`api/invites.blood`, `api/invite_body.blood`, `api/link_url.blood`, `db/invites.blood`.
++34/34 answers of `tests/scenarios/invites.json` equal (compare.py now masks a link's token and can
++save it with a `~regex`). The invited user's rows are those of a registration without a password,
++unconfirmed, plus library access and side-bar entries.
++
++- A configured mail server is ignored: the link is always answered, `emailSent` false.
++- The address is looked up as `lower(Email)`: a stored upper-case letter outside ASCII is never
++  found by e-mail. Followed.
++- A database error during an invitation is a `500`, not the original's "issue inviting" `400`.
+diff --git a/docs/phases/phase-1/task-7-fixes-1.md b/docs/phases/phase-1/task-7-fixes-1.md
+new file mode 100644
+index 0000000..87ab129
+--- /dev/null
++++ b/docs/phases/phase-1/task-7-fixes-1.md
+@@ -0,0 +1,9 @@
++# Task 7, fixes 1 (step 7.4a)
++
++From the review at 6caeb0b. Tests first, seen failing.
++
++1. **Important: one body under 1 MB stalls the server for 20 s.** `bind_dict` in api/preferences_body.blood compares every key bind with all earlier ones, and numeric keys are not limited. Keep a map from target to its place in the list; the order and "the last one wins" stay the same. Test: 50,000 different numeric keys; the answer equals the original's, and the work grows with the number of keys, not its square. Measure 90,000 keys (982 KB) before and after: the original takes 0.7 s. Look for the same pattern (a search through a list for each item of a list) in the rest of the task's files, and in json_scan.blood.
++2. **Lists of small objects.** `fields(kind)` is rebuilt for every object, on reading and again on writing. Build each kind once per request. Measure 330,000 `{}` highlight slots before and after (2.8 s and 389 MB; the original takes 0.9 s).
++3. **A float sent as a string:** `"1e39"` and `"1e400"` answer 500; the original gives 400. Accept `"+0.5"`, `"00.5"`, `"05"`, `".5"` and `"5."` as the original does.
++
++Left for later, in the ledger: `"GoTo,"` and U+00A0 in key bind names, `İ` in a theme's selector, texts of 400 answers for truncated bodies.
+diff --git a/server/src/api/invite_body.blood b/server/src/api/invite_body.blood
+new file mode 100644
+index 0000000..119125c
+--- /dev/null
++++ b/server/src/api/invite_body.blood
+@@ -0,0 +1,210 @@
++/// The body of `invite`, bound as ASP.NET binds `InviteUserDto`.
++namespace kavita.api
++
++priv const INVITE_DTO: str = "Kavita.Models.DTOs.Account.InviteUserDto"
++priv const AGE_DTO: str = "Kavita.Models.DTOs.Account.AgeRestrictionDto"
++priv const AGE_RATING: str = "Kavita.Models.Entities.Enums.AgeRating"
++priv const TEXT_TYPE_NAME: str = "System.String"
++priv const INT_TYPE_NAME: str = "System.Int32"
++
++/// What a body says. A missing or `null` property is `.None`; the lists' `null` roles are left
++/// out, as no role has that name.
++pub struct InviteBody {
++    pub email: Option<str>,
++    pub roles: Option<Vec<str>>,
++    pub libraries: Vec<i64>,
++    /// The age rating and whether unknowns are included.
++    pub age: Option<(i64, bool)>,
++}
++
++pub enum InviteRead {
++    Body(InviteBody),
++    Refused(http.Response),
++}
++
++pub fn read_invite(req: http.Request) -> InviteRead needs { std.sys.Random } {
++    let content_type = req.header("Content-Type") ?? ""
++    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
++    let body: [u8] = req.body_bytes()
++    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
++    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
++    let src = body[skipped..body.len()]
++    if src.len() == 0 || is_null(src) {
++        return .Refused(validation([("", "A non-empty request body is required."), ("dto", "The dto field is required.")]))
++    }
++    match move try bind_invite(src) {
++        .Ok(found) => .Body(move found),
++        .Err(why) => .Refused(validation([("dto", "The dto field is required."), (why.path.clone(), why.message.clone())])),
++    }
++}
++
++priv fn cannot(src: [u8], path: str, type_name: str, at: u64) -> Rejection {
++    rejection(src, path, fault("The JSON value could not be converted to $type_name.", at))
++}
++
++/// Refuses a value of the wrong kind, where the original stops reading it.
++priv fn wrong_kind(src: [u8], from: u64, path: str, type_name: str) -> Rejection fails { Rejection } {
++    cannot(src, path, type_name, placed(try token_end(src, from), src, path)?)
++}
++
++/// The name of the property at `item`, and where its value starts.
++priv fn property(src: [u8], item: u64, path: str, dto: str) -> (str, u64) fails { Rejection } {
++    let name_at = placed(try property_start(src, item), src, path)?
++    let name_end = placed(try string_end(src, name_at), src, path)?
++    let colon = placed(try colon_end(src, name_end), src, path)?
++    let name = match text_of(src, name_at, name_end) {
++        .Some(read) => read,
++        .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
++            fail cannot(src, path, dto, colon)
++        } else {
++            ""
++        },
++    }
++    let start = placed(try value_start(src, colon), src, path_in(path, name))?
++    (move name, start)
++}
++
++priv fn bind_invite(src: [u8]) -> InviteBody fails { Rejection } {
++    let open = skip_space(src, 0)
++    if open >= src.len() { fail rejection(src, "$$", fault(NO_TOKENS, open)) }
++    if src[open] != '{' { fail wrong_kind(src, open, "$$", INVITE_DTO)? }
++    let body = InviteBody { email: .None, roles: .None, libraries: [], age: .None }
++    let at = skip_space(src, open + 1)
++    let end = at + 1
++    if byte_at(src, at) != '}' {
++        loop (item: u64 = at) {
++            let (name, start) = property(src, item, "$$", INVITE_DTO)?
++            let path = path_in("$$", name)
++            let after = if name.eq_ignore_ascii_case("email") {
++                let (email, after) = bind_text(src, start, path)?
++                body.email = move email
++                after
++            } else if name.eq_ignore_ascii_case("roles") {
++                let (roles, after) = bind_roles(src, start, path)?
++                body.roles = move roles
++                after
++            } else if name.eq_ignore_ascii_case("libraries") {
++                let (libraries, after) = bind_libraries(src, start, path)?
++                body.libraries = move libraries
++                after
++            } else if name.eq_ignore_ascii_case("ageRestriction") {
++                let (age, after) = bind_age(src, start, path)?
++                body.age = age
++                after
++            } else {
++                placed(try value_end(src, start, 1), src, path)?
++            }
++            let (more, next) = placed(try next_item(src, after, '}'), src, "$$")?
++            if !more {
++                end = next
++                break
++            }
++            continue(next)
++        }
++    }
++    let rest = skip_space(src, end)
++    if rest < src.len() { fail rejection(src, "$$", fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
++    body
++}
++
++priv fn bind_text(src: [u8], from: u64, path: str) -> (Option<str>, u64) fails { Rejection } {
++    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
++    if src[from] != '"' { fail wrong_kind(src, from, path, TEXT_TYPE_NAME)? }
++    let end = placed(try string_end(src, from), src, path)?
++    let .Some(text) = text_of(src, from, end) else { fail cannot(src, path, TEXT_TYPE_NAME, end) }
++    (.Some(move text), end)
++}
++
++/// Where each item of the array at `from` starts is `item`'s to read; it says where it ends.
++priv fn bind_array<E>(src: [u8], from: u64, path: str, item: (u64, str) -> u64 fails E) -> u64 fails { Rejection, E } {
++    let at = skip_space(src, from + 1)
++    if byte_at(src, at) == ']' { return at + 1 }
++    loop (start: u64 = at, index: u64 = 0) {
++        let place = "$path[$index]"
++        if start >= src.len() { fail rejection(src, place, fault(UNFINISHED, start)) }
++        let after = item(start, place)?
++        let (more, next) = placed(try next_item(src, after, ']'), src, "$path[${index + 1}]")?
++        if !more { return next }
++        continue(next, index + 1)
++    }
++}
++
++priv fn bind_roles(src: [u8], from: u64, path: str) -> (Option<Vec<str>>, u64) fails { Rejection } {
++    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
++    if src[from] != '[' { fail wrong_kind(src, from, path, "System.Collections.Generic.ICollection`1[System.String]")? }
++    let roles: Vec<str> = []
++    let end = bind_array<Rejection>(src, from, path) { start, place =>
++        let (role, after) = bind_text(src, start, place)?
++        if role is .Some(name) { roles.push(name.clone()) }
++        after
++    }?
++    (.Some(move roles), end)
++}
++
++/// A number, or a string that holds one.
++priv fn bind_int(src: [u8], from: u64, path: str, type_name: str, quoted_too: bool) -> (i64, u64) fails { Rejection } {
++    let first = src[from]
++    let is_number = first == '-' || (first >= '0' && first <= '9')
++    if !is_number && !(first == '"' && quoted_too) { fail wrong_kind(src, from, path, type_name)? }
++    let end = placed(try scalar_end(src, from), src, path)?
++    let text = if first == '"' {
++        text_of(src, from, end) ?? ""
++    } else {
++        std.text.from_utf8_lossy(src[from..end])
++    }
++    let .Some(number) = int32(text) else { fail cannot(src, path, type_name, end) }
++    (number, end)
++}
++
++priv fn bind_libraries(src: [u8], from: u64, path: str) -> (Vec<i64>, u64) fails { Rejection } {
++    let libraries: Vec<i64> = []
++    if src[from] == 'n' { return (move libraries, placed(try word_end(src, from, "null"), src, path)?) }
++    if src[from] != '[' { fail wrong_kind(src, from, path, "System.Collections.Generic.IList`1[System.Int32]")? }
++    let end = bind_array<Rejection>(src, from, path) { start, place =>
++        let (id, after) = bind_int(src, start, place, INT_TYPE_NAME, true)?
++        libraries.push(id)
++        after
++    }?
++    (move libraries, end)
++}
++
++/// Both of its properties are required.
++priv fn bind_age(src: [u8], from: u64, path: str) -> (Option<(i64, bool)>, u64) fails { Rejection } {
++    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
++    if src[from] != '{' { fail wrong_kind(src, from, path, AGE_DTO)? }
++    let rating: Option<i64> = .None
++    let unknowns: Option<bool> = .None
++    let at = skip_space(src, from + 1)
++    let end = at + 1
++    if byte_at(src, at) != '}' {
++        loop (item: u64 = at) {
++            let (name, start) = property(src, item, path, AGE_DTO)?
++            let place = path_in(path, name)
++            let after = if name.eq_ignore_ascii_case("ageRating") {
++                let (value, after) = bind_int(src, start, place, AGE_RATING, false)?
++                rating = .Some(value)
++                after
++            } else if name.eq_ignore_ascii_case("includeUnknowns") {
++                if src[start] != 't' && src[start] != 'f' { fail wrong_kind(src, start, place, "System.Boolean")? }
++                unknowns = .Some(src[start] == 't')
++                placed(try scalar_end(src, start), src, place)?
++            } else {
++                placed(try value_end(src, start, 2), src, place)?
++            }
++            let (more, next) = placed(try next_item(src, after, '}'), src, path)?
++            if !more {
++                end = next
++                break
++            }
++            continue(next)
++        }
++    }
++    let missing: Vec<str> = []
++    if rating.is_none() { missing.push("'ageRating'") }
++    if unknowns.is_none() { missing.push("'includeUnknowns'") }
++    if !missing.is_empty() {
++        let message = "JSON deserialization for type '$AGE_DTO' was missing required properties including: ${std.text.join(missing, ", ")}."
++        fail Rejection { path: path.clone(), message }
++    }
++    (.Some((rating ?? -1, unknowns ?? false)), end)
++}
+diff --git a/server/src/api/invites.blood b/server/src/api/invites.blood
+new file mode 100644
+index 0000000..ea796b4
+--- /dev/null
++++ b/server/src/api/invites.blood
+@@ -0,0 +1,171 @@
++/// Inviting a user and the link that sets the account up. No e-mail is ever sent: the answer
++/// carries the link, as the original's does on a server without a mail server.
++namespace kavita.api
++
++priv const ADMIN: str = "Admin"
++priv const PLEB: str = "Pleb"
++priv const READ_ONLY: str = "Read Only"
++priv const VALID_ROLES: [str; 9] = ["Admin", "Pleb", "Download", "Change Password", "Bookmark", "Change Restriction", "Login", "Read Only", "Promote"]
++priv const LOWEST_AGE: i64 = -1
++priv const HIGHEST_AGE: i64 = 14
++
++/// `InviteUserResponse`.
++@derive(std.Json)
++@std.Json(rename_all: "camelCase")
++priv struct InviteAnswer {
++    email_link: str,
++    email_sent: bool,
++    invalid_email: bool,
++}
++
++/// `POST /api/account/invite`. The order of the judgements is the original's: the body, the
++/// e-mail already in use, the name, and only then what is missing.
++pub fn invite_answer(req: http.Request, admin_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
++    let body = match move read_invite(req) {
++        .Body(found) => found,
++        .Refused(response) => return response,
++    }
++    let email = trimmed(body.email.clone() ?? "")
++    let errors: Vec<(str, str)> = []
++    if email.is_empty() { errors.push(("Email", "The Email field is required.")) }
++    if body.age is .Some(age) {
++        if age.0 < LOWEST_AGE || age.0 > HIGHEST_AGE { errors.push(("AgeRestriction.AgeRating", "The field AgeRating is invalid.")) }
++    }
++    if !errors.is_empty() { return validation(errors) }
++
++    let locale = kavita.db.locale_of(admin_id)?
++    if kavita.db.user_by_lower_email(email)? is .Some(user) { return email_used(user, locale) }
++    if !is_user_name(email) { return identity_error("InvalidUserName", "Username '$email' is invalid, can only contain letters or digits.") }
++    if kavita.db.user_by_name(email)? is .Some(_) { return invite_name_taken(email) }
++    let .Some(asked) = body.roles.clone() else { return invite_failed(locale) }
++    let .Some(age) = body.age else { return invite_failed(locale) }
++
++    let roles = invited_roles(move asked)
++    let admin = roles.contains(ADMIN)
++    let invitation = kavita.db.Invitation {
++        email: email.clone(),
++        roles,
++        libraries: body.libraries.clone(),
++        age_restriction: if admin { -1 } else { age.0 },
++        include_unknowns: admin || age.1,
++    }
++    let made = kavita.db.create_invited(invitation, std.sys.Clock.wall()) catch {
++        std.os.Errno { .. } => fail failed("no random bytes"),
++        e => fail e,
++    }
++    match made {
++        .Made { token, .. } => {
++            let email_link = registration_link(req, "confirm-email", token, email, true)?
++            ok_json(InviteAnswer { email_link, email_sent: false, invalid_email: true })
++        },
++        .EmailUsed(user) => email_used(user, locale),
++        .NameTaken => invite_name_taken(email),
++    }
++}
++
++/// An admin loses `Read Only` (one of them, as the original's `Remove` does) and anyone else
++/// gains `Pleb`. Names that are no role are passed over.
++priv fn invited_roles(move asked: Vec<str>) -> Vec<str> {
++    if asked.contains(ADMIN) {
++        let removed = false
++        asked.retain { role =>
++            let drop = !removed && role == READ_ONLY
++            if drop { removed = true }
++            !drop
++        }
++    } else {
++        asked.push(PLEB.clone())
++    }
++    let roles: Vec<str> = []
++    for role in asked {
++        let known = loop (i: u64 = 0) {
++            if i >= 9 { break false }
++            if VALID_ROLES[i] == role { break true }
++            continue(i + 1)
++        }
++        if known && !roles.contains(role) { roles.push(role.clone()) }
++    }
++    roles
++}
++
++priv fn is_user_name(name: str) -> bool {
++    for i in 0..name.len() {
++        let b = name.byte(i)
++        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
++        if !letter && !is_name_punctuation(b) { return false }
++    }
++    true
++}
++
++priv fn identity_error(code: str, description: str) -> http.Response {
++    let errors: Vec<IdentityError> = [IdentityError { code: code.clone(), description: description.clone() }]
++    json(400, errors)
++}
++
++priv fn invite_name_taken(name: str) -> http.Response {
++    identity_error("DuplicateUserName", "Username '$name' is already taken.")
++}
++
++priv fn email_used(user: kavita.db.UserRow, locale: str) -> http.Response {
++    if !user.email_confirmed { return refusal("user-already-invited", locale) }
++    let names: Vec<str> = [user.user_name.clone()]
++    text(400, translate_with("user-already-registered", locale, names.view_of()))
++}
++
++priv fn invite_failed(locale: str) -> http.Response {
++    refusal("generic-invite-user", locale)
++}
++
++priv fn refusal(key: str, locale: str) -> http.Response {
++    text(400, translate(key, locale))
++}
++
++/// `GET /api/account/invite-url`.
++pub fn invite_url_answer(req: http.Request, admin_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
++    let (user_id, bad_id) = query_int(req, "userId")
++    let (with_base, bad_flag) = query_bool(req, "withBaseUrl")
++    let errors: Vec<(str, str)> = []
++    if bad_id is .Some(message) { errors.push(("userId", message.clone())) }
++    if bad_flag is .Some(message) { errors.push(("withBaseUrl", message.clone())) }
++    if !errors.is_empty() { return validation(errors) }
++    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized_problem() }
++    if user.email_confirmed { return refusal("user-already-confirmed", kavita.db.locale_of(admin_id)?) }
++    let token = kavita.db.link_token_of(user_id)?
++    if token.is_empty() { return refusal("manual-setup-fail", kavita.db.locale_of(admin_id)?) }
++    text(200, registration_link(req, "confirm-email", token, user.email.clone() ?? "", with_base)?)
++}
++
++/// The first parameter of a name, in any casing.
++priv fn query_value(req: http.Request, name: str) -> Option<str> {
++    let query: str = std.bytes.to_str(req.query()) ?? ""
++    for pair in http.Form.parse(query) {
++        if pair.0.eq_ignore_ascii_case(name) { return .Some(pair.1.clone()) }
++    }
++    .None
++}
++
++/// An `int` of the query, 0 when it names none, and what binding says about anything else.
++priv fn query_int(req: http.Request, name: str) -> (i64, Option<str>) {
++    let .Some(value) = query_value(req, name) else { return (0, .None) }
++    if int32_of(value) is .Some(number) { return (number, .None) }
++    (0, .Some(unbound(value)))
++}
++
++priv fn query_bool(req: http.Request, name: str) -> (bool, Option<str>) {
++    let .Some(value) = query_value(req, name) else { return (false, .None) }
++    let word = trimmed(value)
++    if word.eq_ignore_ascii_case("true") { return (true, .None) }
++    if word.eq_ignore_ascii_case("false") { return (false, .None) }
++    (false, .Some(unbound(value)))
++}
++
++priv fn unbound(value: str) -> str {
++    let reason = if trimmed(value).is_empty() { "is invalid" } else { "is not valid" }
++    "The value '$value' $reason."
++}
++
++/// A controller's `Unauthorized()`, which unlike the access check's has a body.
++priv fn unauthorized_problem() -> http.Response needs { std.sys.Random } {
++    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.2\",\"title\":\"Unauthorized\",\"status\":401,\"traceId\":\"${trace_id()}\"}"
++    problem(401, move body)
++}
+diff --git a/server/src/api/invites_tests.blood b/server/src/api/invites_tests.blood
+new file mode 100644
+index 0000000..b1b610f
+--- /dev/null
++++ b/server/src/api/invites_tests.blood
+@@ -0,0 +1,93 @@
++/// Expected answers are those of the original v0.9.2.
++namespace kavita.api
++
++priv const AGE: str = "\"ageRestriction\":{\"ageRating\":8,\"includeUnknowns\":false}"
++
++priv fn post_as(path: str, token: str, body: str) -> http.TestRes needs { http.Exchange } {
++    let req = http.TestReq.post(path).header("Content-Type", "application/json").header("Host", "books:5000").body_text(body)
++    if token.is_empty() { return http.call_exchange(req) }
++    http.call_exchange(req.bearer(token))
++}
++
++/// Status and body in one line, the trace id left out.
++priv fn line(res: http.TestRes) -> str fails { std.Malformed } {
++    let body = res.body_text()?.clone()
++    let cut = body.find(",\"traceId\"") catch { NotFound => body.len() }
++    "${res.status} ${body[0..cut]}"
++}
++
++/// An admin and a library, and the admin's token.
++priv fn invite_setup() -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
++    let roles: Vec<str> = ["Admin", "Login"]
++    let id = kavita.db.create_user("boss", "boss@x.org", "hash", roles)?
++    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'STAMP-boss' WHERE Id = $id".exec()?
++    let day = "2026-01-01 00:00:00"
++    let _ = sql"INSERT INTO Library (Id, Name, Type, Created, CreatedUtc, LastModified, LastModifiedUtc, LastScanned, FolderWatchMode, FolderWatchState, ScanInfo, IncludeInDashboard, IncludeInRecommended, ManageCollections, ManageReadingLists, IncludeInSearch, AllowScrobbling, AllowMetadataMatching, EnableMetadata, RemovePrefixForSortName, InheritWebLinksFromFirstChapter, DefaultLanguage, MetadataProvider) VALUES (1, 'Books', 0, $day, $day, $day, $day, $day, 1, 0, '', 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, '', 3)".exec()?
++    token_for(id, "boss", roles)?
++}
++
++test "an invitation makes a user without a password and answers with the link" {
++    provide { std.sys.Host } {
++        let t = std.r#test.TempDir.with_prefix("invite")?
++        let dir = t.path().clone()
++        defer std.r#test.TempDir.close_quiet(move t)
++        assert kavita.db.open_config(dir) is .Ok(_)
++        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
++            let admin = invite_setup()?
++            let res = post_as("/api/account/invite", admin, "{\"email\":\"  New@x.org \",\"roles\":[\"Login\",\"Nope\",\"Login\"],\"libraries\":[\"1\",99],$AGE}")
++            assert res.status == 200
++            let link = "{\"emailLink\":\"http://books:5000/registration/confirm-email?token=i.2."
++            assert res.body_text()?.starts_with(link)
++            assert res.body_text()?.ends_with("&email=New%40x.org\",\"emailSent\":false,\"invalidEmail\":true}")
++            assert sql"SELECT count(*) FROM AspNetUsers WHERE Id = 2 AND UserName = 'New@x.org' AND NormalizedEmail = 'NEW@X.ORG' AND PasswordHash IS NULL AND EmailConfirmed = 0 AND AgeRestriction = 8 AND AgeRestrictionIncludeUnknowns = 0 AND RowVersion = 6".scalar<i64>()? == 1
++            assert sql"SELECT group_concat(r.Name) FROM AspNetUserRoles u JOIN AspNetRoles r ON r.Id = u.RoleId WHERE u.UserId = 2".scalar<str>()? == "Pleb,Login"
++            assert sql"SELECT count(*) FROM AppUserLibrary WHERE AppUsersId = 2 AND LibrariesId = 1".scalar<i64>()? == 1
++            assert sql"SELECT \"Order\" FROM AppUserSideNavStream WHERE AppUserId = 2 AND LibraryId = 1 AND StreamType = 4 AND Name = 'Books'".scalar<i64>()? == 7
++
++            let token = kavita.db.link_token_of(2)?
++            let relative = get("/api/account/invite-url?userId=2", admin)
++            assert relative.body_text()? == "registration/confirm-email?token=$token&email=New%40x.org"
++
++            // An admin holds neither Pleb nor Read Only, sees every library and every age.
++            assert post_as("/api/account/invite", admin, "{\"email\":\"two@x.org\",\"roles\":[\"Read Only\",\"Admin\"],$AGE}").status == 200
++            assert sql"SELECT count(*) FROM AspNetUsers WHERE Id = 3 AND AgeRestriction = -1 AND AgeRestrictionIncludeUnknowns = 1 AND RowVersion = 4".scalar<i64>()? == 1
++            assert sql"SELECT count(*) FROM AppUserLibrary WHERE AppUsersId = 3".scalar<i64>()? == 1
++        }
++    }
++}
++
++test "what an invitation refuses, in the original's words" {
++    provide { std.sys.Host } {
++        let t = std.r#test.TempDir.with_prefix("invite")?
++        let dir = t.path().clone()
++        defer std.r#test.TempDir.close_quiet(move t)
++        assert kavita.db.open_config(dir) is .Ok(_)
++        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
++            let admin = invite_setup()?
++            let invite = "/api/account/invite"
++            let full = "\"roles\":[],\"libraries\":[],$AGE"
++            assert post_as(invite, admin, "{\"email\":\"new@x.org\",$full}").status == 200
++            assert line(post_as(invite, admin, "{\"email\":\"NEW@x.org\",$full}"))? == "400 User is already invited under this email and has yet to accepted invite."
++            assert line(post_as(invite, admin, "{\"email\":\"Boss@x.org\"}"))? == "400 User is already registered as boss"
++            assert line(post_as(invite, admin, "{\"email\":\"boss\",$full}"))? == "400 [{\"code\":\"DuplicateUserName\",\"description\":\"Username 'boss' is already taken.\"}]"
++            assert line(post_as(invite, admin, "{\"email\":\"a b\",$full}"))? == "400 [{\"code\":\"InvalidUserName\",\"description\":\"Username 'a b' is invalid, can only contain letters or digits.\"}]"
++            for body in ["{\"email\":\"z@x.org\"}", "{\"email\":\"z@x.org\",\"roles\":null,$AGE}", "{\"email\":\"z@x.org\",\"roles\":[],\"ageRestriction\":null}"] {
++                assert line(post_as(invite, admin, body))? == "400 There was an issue inviting the user. Please check logs."
++            }
++            let head = "400 {\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.1\",\"title\":\"One or more validation errors occurred.\",\"status\":400,\"errors\":"
++            assert line(post_as(invite, admin, "{\"email\":\"  \",\"ageRestriction\":{\"ageRating\":99,\"includeUnknowns\":true}}"))? == "$head{\"Email\":[\"The Email field is required.\"],\"AgeRestriction.AgeRating\":[\"The field AgeRating is invalid.\"]}"
++            assert line(post_as(invite, admin, "{\"email\":\"r@y.z\",\"roles\":[\"Login\",5]}"))? == "$head{\"dto\":[\"The dto field is required.\"],\"$$.roles[1]\":[\"The JSON value could not be converted to System.String. Path: $$.roles[1] | LineNumber: 0 | BytePositionInLine: 35.\"]}"
++            assert line(post_as(invite, admin, "{\"email\":\"r@y.z\",\"ageRestriction\":{\"ageRating\":1}}"))? == "$head{\"dto\":[\"The dto field is required.\"],\"$$.ageRestriction\":[\"JSON deserialization for type 'Kavita.Models.DTOs.Account.AgeRestrictionDto' was missing required properties including: 'includeUnknowns'.\"]}"
++            assert line(post_as(invite, "", "{}"))? == "401 "
++            assert sql"SELECT count(*) FROM AspNetUsers".scalar<i64>()? == 2
++
++            assert line(get("/api/account/invite-url?userId=1", admin))? == "400 User is already confirmed"
++            assert line(get("/api/account/invite-url", admin))?.starts_with("401 {\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.2\",\"title\":\"Unauthorized\"")
++            assert line(get("/api/account/invite-url?userId=x&withBaseUrl=1", admin))? == "$head{\"userId\":[\"The value 'x' is not valid.\"],\"withBaseUrl\":[\"The value '1' is not valid.\"]}"
++            let _ = sql"UPDATE AspNetUsers SET ConfirmationToken = NULL WHERE Id = 2".exec()?
++            assert line(get("/api/account/invite-url?userId=2", admin))? == "400 Manual setup is unable to be completed. Please cancel and recreate the invite"
++            // The link of the request's own host, with everything a query cannot hold escaped.
++            assert url_encode("a+b c@é.org/(1)") == "a%2bb+c%40%c3%a9.org%2f(1)"
++        }
++    }
++}
+diff --git a/server/src/api/link_url.blood b/server/src/api/link_url.blood
+new file mode 100644
+index 0000000..ba19439
+--- /dev/null
++++ b/server/src/api/link_url.blood
+@@ -0,0 +1,39 @@
++/// The links that invite a user or confirm a change, as Kavita writes them.
++namespace kavita.api
++
++priv const LINK_SAFE: str = "-_.!*()"
++
++/// As .NET's `HttpUtility.UrlEncode`.
++pub fn url_encode(text: str) -> str {
++    let digits: str = "0123456789abcdef"
++    let out = std.bytes.Bytes.new()
++    for i in 0..text.len() {
++        let b = text.byte(i)
++        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
++        if plain || is_link_safe(b) {
++            out.push_byte(b)
++        } else if b == ' ' {
++            out.push_str("+")
++        } else {
++            let value = b.to_u64()
++            out.push_str("%")
++            out.push_str(digits[value / 16..value / 16 + 1])
++            out.push_str(digits[value % 16..value % 16 + 1])
++        }
++    }
++    out.to_str() ?? ""
++}
++
++priv fn is_link_safe(b: u8) -> bool {
++    for i in 0..LINK_SAFE.len() {
++        if LINK_SAFE.byte(i) == b { return true }
++    }
++    false
++}
++
++/// `registration/<page>?token=..&email=..`, after the server's address when `with_host`.
++pub fn registration_link(req: http.Request, page: str, token: str, email: str, with_host: bool) -> str needs { sql.Db } fails { sql.Error } {
++    let path = "registration/$page?token=${url_encode(token)}&email=${url_encode(email)}"
++    if !with_host { return path }
++    "${instance_url(req)?}$path"
++}
+diff --git a/server/src/api/query.blood b/server/src/api/query.blood
+new file mode 100644
+index 0000000..cc8a4aa
+--- /dev/null
++++ b/server/src/api/query.blood
+@@ -0,0 +1,32 @@
++/// The query parameters of a request, read as ASP.NET binds them: names in any case, the first
++/// value of one that is repeated, and the default where there is none.
++namespace kavita.api
++
++/// A parameter's value, or the answer that refuses it.
++pub enum Param<T> {
++    Value(T),
++    Refused(http.Response),
++}
++
++priv fn refused_value(name: str, given: str) -> http.Response needs { std.sys.Random } {
++    let message = if given.trim().is_empty() { "The value '$given' is invalid." } else { "The value '$given' is not valid." }
++    validation([(name.clone(), message)])
++}
++
++/// An `int`, zero when the parameter is not there.
++pub fn int_param(req: http.Request, name: str) -> Param<i64> needs { std.sys.Random } {
++    let .Some(given) = query_value(req, name) else { return .Value(0) }
++    match int32(given.trim()) {
++        .Some(number) => .Value(number),
++        .None => .Refused(refused_value(name, given)),
++    }
++}
++
++/// A `bool`, false when the parameter is not there.
++pub fn flag_param(req: http.Request, name: str) -> Param<bool> needs { std.sys.Random } {
++    let .Some(given) = query_value(req, name) else { return .Value(false) }
++    let word = given.trim()
++    if word.eq_ignore_ascii_case("true") { return .Value(true) }
++    if word.eq_ignore_ascii_case("false") { return .Value(false) }
++    .Refused(refused_value(name, given))
++}
+diff --git a/server/src/api/routes.blood b/server/src/api/routes.blood
+index 5efb05b..2698e51 100644
+--- a/server/src/api/routes.blood
++++ b/server/src/api/routes.blood
+@@ -38,6 +38,10 @@ pub enum Action {
+     RotateAllKeys,
+     GetPreferences,
+     UpdatePreferences,
++    Users,
++    UserNames,
++    Invite,
++    InviteUrl,
+ }
+ 
+ /// Why a handler could not answer, apart from the database: fit for the log, and holding
+@@ -88,6 +92,10 @@ pub fn route_table() -> Vec<Route> {
+         route(.Post, "/api/account/rotate-all-keys", .SignedIn, .RotateAllKeys),
+         route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
+         route(.Post, "/api/users/update-preferences", .NotReadOnly, .UpdatePreferences),
++        route(.Get, "/api/users", .Admin, .Users),
++        route(.Get, "/api/users/names", .Admin, .UserNames),
++        route(.Post, "/api/account/invite", .Admin, .Invite),
++        route(.Get, "/api/account/invite-url", .Admin, .InviteUrl),
+     ]
+ }
+ 
+@@ -201,6 +209,10 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
+             .RotateAllKeys => rotate_all_keys_answer(caller_id(caller)?)?,
+             .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
+             .UpdatePreferences => update_preferences_answer(req, caller_id(caller)?)?,
++            .Users => users_answer(req)?,
++            .UserNames => user_names_answer()?,
++            .Invite => invite_answer(req, caller_id(caller)?)?,
++            .InviteUrl => invite_url_answer(req, caller_id(caller)?)?,
+         }
+     } catch {
+         Failed { what } => {
+diff --git a/server/src/api/users.blood b/server/src/api/users.blood
+new file mode 100644
+index 0000000..c21f788
+--- /dev/null
++++ b/server/src/api/users.blood
+@@ -0,0 +1,111 @@
++/// The routes of `UsersController` about people: the list, what one may see of another, and
++/// deleting an account.
++namespace kavita.api
++
++@derive(std.Json)
++@std.Json(rename_all: "camelCase")
++priv struct Member {
++    id: i64,
++    username: str,
++    email: Option<str>,
++    is_pending: bool,
++    age_restriction: AgeRestriction,
++    created: str,
++    created_utc: str,
++    last_active: str,
++    last_active_utc: str,
++    libraries: Vec<MemberLibrary>,
++    roles: Vec<str>,
++    identity_provider: i64,
++}
++
++/// A library inside a member. The original fills five of these and sends the defaults of its
++/// class for the rest.
++@derive(std.Json)
++@std.Json(rename_all: "camelCase")
++priv struct MemberLibrary {
++    last_scanned: str,
++    folder_watch_mode: i64,
++    include_in_dashboard: bool,
++    include_in_recommended: bool,
++    manage_collections: bool,
++    manage_reading_lists: bool,
++    include_in_search: bool,
++    allow_scrobbling: bool,
++    folders: Vec<str>,
++    collapse_series_relationships: bool,
++    library_file_types: Option<Vec<i64>>,
++    exclude_patterns: Option<Vec<str>>,
++    allow_metadata_matching: bool,
++    enable_metadata: bool,
++    remove_prefix_for_sort_name: bool,
++    inherit_web_links_from_first_chapter: bool,
++    default_language: Option<str>,
++    metadata_provider: i64,
++    has_cover_image: bool,
++    id: i64,
++    name: Option<str>,
++    @std.Json(rename: "type") library_type: i64,
++}
++
++/// `GET /api/users`.
++pub fn users_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
++    let with_pending = match move flag_param(req, "includePending") {
++        .Value(flag) => flag,
++        .Refused(response) => return response,
++    }
++    let listed: Vec<Member> = []
++    for row in kavita.db.members(with_pending)? {
++        listed.push(Member {
++            id: row.id,
++            username: row.user_name.clone(),
++            email: row.email.clone(),
++            is_pending: !row.email_confirmed,
++            age_restriction: AgeRestriction { age_rating: row.age_restriction, include_unknowns: row.age_restriction_include_unknowns },
++            created: kavita.db.iso(row.created),
++            created_utc: kavita.db.iso(row.created_utc),
++            last_active: kavita.db.iso(row.last_active),
++            last_active_utc: kavita.db.iso(row.last_active_utc),
++            libraries: member_libraries(row.id)?,
++            roles: kavita.db.roles_as_given(row.id)?,
++            identity_provider: row.identity_provider,
++        })
++    }
++    ok_json(listed)
++}
++
++priv fn member_libraries(user_id: i64) -> Vec<MemberLibrary> needs { sql.Db } fails { sql.Error } {
++    let libraries: Vec<MemberLibrary> = []
++    for row in kavita.db.libraries_of(user_id)? {
++        libraries.push(MemberLibrary {
++            last_scanned: kavita.db.iso(row.last_scanned),
++            folder_watch_mode: 1,
++            include_in_dashboard: true,
++            include_in_recommended: true,
++            manage_collections: true,
++            manage_reading_lists: true,
++            include_in_search: true,
++            allow_scrobbling: true,
++            folders: kavita.db.folders_of(row.id)?,
++            collapse_series_relationships: false,
++            library_file_types: .None,
++            exclude_patterns: .None,
++            allow_metadata_matching: true,
++            enable_metadata: true,
++            remove_prefix_for_sort_name: false,
++            inherit_web_links_from_first_chapter: false,
++            default_language: .None,
++            metadata_provider: 0,
++            has_cover_image: false,
++            id: row.id,
++            name: row.name.clone(),
++            library_type: row.library_type,
++        })
++    }
++    libraries
++}
++
++/// `GET /api/users/names`.
++pub fn user_names_answer() -> http.Response needs { sql.Db } fails { sql.Error } {
++    ok_json(kavita.db.user_names()?)
++}
+diff --git a/server/src/api/users_tests.blood b/server/src/api/users_tests.blood
+new file mode 100644
+index 0000000..a1b8460
+--- /dev/null
++++ b/server/src/api/users_tests.blood
+@@ -0,0 +1,61 @@
++/// Expected answers are those of the original v0.9.2.
++namespace kavita.api
++
++priv fn answered(res: http.TestRes) -> str fails { std.Malformed } {
++    "${res.status} ${res.body_text()?}"
++}
++
++/// A user with the rows and the token that signing in would give.
++priv fn person_with_token(name: str, roles: Vec<str>) -> (i64, str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
++    let id = kavita.db.create_user(name, "$name@x", "hash", roles)?
++    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = ${"STAMP-$name"}, Created = '2026-01-01 00:00:00.5', CreatedUtc = '2026-01-01 00:00:00' WHERE Id = $id".exec()?
++    (id, token_for(id, name, roles)?)
++}
++
++priv fn add_library(id: i64, name: str, kind: i64, folder: str) needs { sql.Db } fails { sql.Error } {
++    let when = "2026-01-01 00:00:00"
++    let _ = sql"INSERT INTO Library (Id, Name, Type, Created, CreatedUtc, LastModified, LastModifiedUtc, LastScanned, AllowMetadataMatching, AllowScrobbling, DefaultLanguage, EnableMetadata, FolderWatchMode, IncludeInDashboard, IncludeInRecommended, IncludeInSearch, InheritWebLinksFromFirstChapter, ManageCollections, ManageReadingLists, MetadataProvider, RemovePrefixForSortName) VALUES ($id, $name, $kind, $when, $when, $when, $when, $NEVER, 1, 0, '', 1, 0, 1, 1, 1, 0, 1, 1, 3, 0)".exec()?
++    let _ = sql"INSERT INTO FolderPath (LibraryId, Path) VALUES ($id, $folder)".exec()?
++}
++
++priv const NEVER: str = "0001-01-01 00:00:00"
++
++test "the list of people is for admins, by name, without the pending ones unless asked" {
++    provide { std.sys.Host } {
++        let t = std.r#test.TempDir.with_prefix("users")?
++        let dir = t.path().clone()
++        defer std.r#test.TempDir.close_quiet(move t)
++        assert kavita.db.open_config(dir) is .Ok(_)
++        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
++            let admin_roles: Vec<str> = ["Admin", "Login"]
++            let plain_roles: Vec<str> = ["Login", "Pleb"]
++            let (boss, admin) = person_with_token("zed", admin_roles)?
++            let (amy, plain) = person_with_token("amy", plain_roles)?
++            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 0 WHERE Id = $amy".exec()?
++            add_library(1, "Books", 2, "/books")?
++            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($boss, 1)".exec()?
++
++            assert get("/api/users", "").status == 401
++            assert get("/api/users", plain).status == 403
++            assert get("/api/users/names", plain).status == 403
++
++            let zed = "{\"id\":$boss,\"username\":\"zed\",\"email\":\"zed@x\",\"isPending\":false,\"ageRestriction\":{\"ageRating\":-1,\"includeUnknowns\":false},\"created\":\"2026-01-01T00:00:00.5\",\"createdUtc\":\"2026-01-01T00:00:00\",\"lastActive\":\"0001-01-01T00:00:00\",\"lastActiveUtc\":\"0001-01-01T00:00:00\",\"libraries\":[{\"lastScanned\":\"0001-01-01T00:00:00\",\"folderWatchMode\":1,\"includeInDashboard\":true,\"includeInRecommended\":true,\"manageCollections\":true,\"manageReadingLists\":true,\"includeInSearch\":true,\"allowScrobbling\":true,\"folders\":[\"/books\"],\"collapseSeriesRelationships\":false,\"libraryFileTypes\":null,\"excludePatterns\":null,\"allowMetadataMatching\":true,\"enableMetadata\":true,\"removePrefixForSortName\":false,\"inheritWebLinksFromFirstChapter\":false,\"defaultLanguage\":null,\"metadataProvider\":0,\"hasCoverImage\":false,\"id\":1,\"name\":\"Books\",\"type\":2}],\"roles\":[\"Admin\",\"Login\"],\"identityProvider\":0}"
++            assert answered(get("/api/users", admin))? == "200 [$zed]"
++            let all = get("/api/users?IncludePending=TRUE", admin).body_text()?
++            assert all.starts_with("[{\"id\":$amy,\"username\":\"amy\",\"email\":\"amy@x\",\"isPending\":true,")
++            assert all.contains("\"roles\":[\"Login\",\"Pleb\"]")
++            assert all.ends_with("$zed]")
++            let bad = get("/api/users?includePending=yes", admin)
++            assert bad.status == 400 && bad.body_text()?.contains("\"includePending\":[\"The value 'yes' is not valid.\"]")
++
++            assert answered(get("/api/users/names", admin))? == "200 [\"zed\",\"amy\"]"
++
++            // Text from outside: letters beyond ASCII, a byte that is no text, nothing, very much.
++            assert get("/api/users?includePending=%C3%A9", admin).status == 400
++            assert get("/api/users?includePending=%FF", admin).status != 500
++            assert get("/api/users?include%C3%A9=%FF&=", admin).status == 200
++            assert get("/api/users?includePending=", admin).status == 400
++            assert get("/api/users?includePending=${"é".repeat(5000)}", admin).status != 500
++        }
++    }
++}
+diff --git a/server/src/auth/link_token.blood b/server/src/auth/link_token.blood
+new file mode 100644
+index 0000000..a317654
+--- /dev/null
++++ b/server/src/auth/link_token.blood
+@@ -0,0 +1,56 @@
++/// The token in an invitation, e-mail change or password reset link. The one in force is kept
++/// whole in `AspNetUsers.ConfirmationToken`, and only an exact copy of it is accepted, so what
++/// it says of itself can be believed: `<purpose>.<user>.<issued>.<random>.<digest>`. The digest
++/// ties it to the user's security stamp and, for an e-mail change, to the new address.
++namespace kavita.auth
++
++/// As long as Identity's default, which Kavita keeps.
++priv const LINK_SECONDS: i64 = 86_400
++
++@derive(Copy)
++pub enum LinkPurpose {
++    Invite,
++    EmailChange,
++    PasswordReset,
++}
++
++priv fn mark(purpose: LinkPurpose) -> str {
++    match purpose {
++        .Invite => "i",
++        .EmailChange => "e",
++        .PasswordReset => "p",
++    }
++}
++
++priv fn link_digest(stamp: str, subject: str) -> str {
++    // A stamp is base32, so the line break cannot move from one part to the other.
++    let hash = std.crypto.sha256("$stamp\n$subject")
++    std.enc.base32_str(hash, .Standard).replace("=", "")
++}
++
++/// A token for `user_id`, whose security stamp is `stamp`, issued at `now` (Unix seconds).
++/// `subject` is the new address of an e-mail change and empty otherwise. The caller stores it.
++pub fn new_link_token(purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> str needs { std.sys.Random } fails { std.os.Errno } {
++    "${mark(purpose)}.$user_id.$now.${new_api_key(32)?}.${link_digest(stamp, subject)}"
++}
++
++/// The user a token names. It proves nothing until `link_token_good` has compared it with that
++/// user's stored one.
++pub fn link_token_user(token: str) -> Option<i64> {
++    let parts = token.split(".")
++    if parts.len() != 5 { return .None }
++    let id: Option<i64> = try std.num.parse_i64(parts[1])
++    id
++}
++
++/// Whether `presented` is the `stored` token and that one is for this purpose and user, at most a
++/// day old at `now`, and made under the current `stamp` and for `subject`.
++pub fn link_token_good(presented: str, stored: str, purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> bool {
++    if !std.crypto.ct_eq(presented, stored) { return false }
++    let parts = stored.split(".")
++    if parts.len() != 5 || parts[0] != mark(purpose) || link_token_user(stored) != .Some(user_id) { return false }
++    let parsed: Option<i64> = try std.num.parse_i64(parts[2])
++    let .Some(issued) = parsed else { return false }
++    let .Ok(last) = try std.i64.checked_add(issued, LINK_SECONDS) else { return false }
++    now <= last && std.crypto.ct_eq(parts[4], link_digest(stamp, subject))
++}
+diff --git a/server/src/auth/link_token_tests.blood b/server/src/auth/link_token_tests.blood
+new file mode 100644
+index 0000000..b35d6c4
+--- /dev/null
++++ b/server/src/auth/link_token_tests.blood
+@@ -0,0 +1,51 @@
++namespace kavita.auth
++
++priv const LINK_AT: i64 = 1_800_000_000
++
++priv fn made(purpose: LinkPurpose, subject: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
++    new_link_token(purpose, 7, "STAMP", subject, LINK_AT)?
++}
++
++priv fn good(token: str, purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> bool {
++    link_token_good(token, token, purpose, user_id, stamp, subject, now)
++}
++
++test "a link token holds for its purpose, user, stamp and subject" {
++    provide { std.sys.Random.Live } {
++        let token = made(.Invite, "")?
++        assert good(token, .Invite, 7, "STAMP", "", LINK_AT)
++        assert !good(token, .EmailChange, 7, "STAMP", "", LINK_AT)
++        assert !good(token, .PasswordReset, 7, "STAMP", "", LINK_AT)
++        assert !good(token, .Invite, 8, "STAMP", "", LINK_AT)
++        assert !good(token, .Invite, 7, "OTHER", "", LINK_AT)
++        let change = made(.EmailChange, "new@example.org")?
++        assert good(change, .EmailChange, 7, "STAMP", "new@example.org", LINK_AT)
++        assert !good(change, .EmailChange, 7, "STAMP", "thief@example.org", LINK_AT)
++        assert link_token_user(token) == .Some(7)
++    }
++}
++
++test "a link token lasts a day" {
++    provide { std.sys.Random.Live } {
++        let token = made(.PasswordReset, "")?
++        assert good(token, .PasswordReset, 7, "STAMP", "", LINK_AT + 86_400)
++        assert !good(token, .PasswordReset, 7, "STAMP", "", LINK_AT + 86_401)
++    }
++}
++
++test "only the stored token is accepted, and it is made of characters a link keeps" {
++    provide { std.sys.Random.Live } {
++        let token = made(.Invite, "")?
++        let other = made(.Invite, "")?
++        assert token != other
++        assert !link_token_good(other, token, .Invite, 7, "STAMP", "", LINK_AT)
++        assert !link_token_good("", "", .Invite, 7, "STAMP", "", LINK_AT)
++        for i in 0..token.len() {
++            assert "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.".contains(token[i..i + 1])
++        }
++        for junk in ["", "i", "i.7", "i.x.1.a.b", "i.7.99999999999999999999.a.b", "i.7.-9223372036854775808.a.b", "é.é.é.é.é", "CfDJ8abc+/="] {
++            assert !link_token_good(junk, junk, .Invite, 7, "STAMP", "", LINK_AT)
++        }
++        assert link_token_user("junk") == .None
++    }
++}
+diff --git a/server/src/db/invites.blood b/server/src/db/invites.blood
+new file mode 100644
+index 0000000..3f5e2d1
+--- /dev/null
++++ b/server/src/db/invites.blood
+@@ -0,0 +1,93 @@
++/// What invitations and the links of a user read and write.
++namespace kavita.db
++
++/// Lower case as .NET's invariant culture does it: one character for one, and no letter outside
++/// ASCII becomes an ASCII one.
++pub fn lowered(s: str) -> str {
++    let out = ""
++    for c in s.chars() {
++        let low = std.text.lower_char(c)
++        std.text.push_char(mut out, if c >= 128 && low < 128 { c } else { low })
++    }
++    out
++}
++
++/// The oldest user with this e-mail, as the original's invitations look for one: its
++/// `Email.ToLower()` is SQLite's `lower`, which changes ASCII letters only, and what was sent is
++/// lowered in full.
++pub fn user_by_lower_email(email: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
++    let wanted = lowered(email)
++    sql"${sql.unsafe_raw(SELECT_USER)} WHERE lower(Email) = $wanted ORDER BY Id LIMIT 1".query_opt<UserRow>()?
++}
++
++pub fn locale_of(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
++    sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? "en"
++}
++
++/// Who to invite. The roles are the ones to hold; libraries count only for one who is no admin.
++pub struct Invitation {
++    pub email: str
++    pub roles: Vec<str>
++    pub libraries: Vec<i64>
++    pub age_restriction: i64
++    pub include_unknowns: bool
++}
++
++pub enum Invited {
++    Made { id: i64, token: str }
++    EmailUsed(UserRow)
++    NameTaken
++}
++
++/// Writes a user who has no password yet, with the link token of the invitation. Whether the
++/// e-mail and the name are free is judged in the same transaction.
++pub fn create_invited(invitation: Invitation, now: std.time.Timestamp) -> Invited needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
++    sql.tx_write(|mut tx: sql.Tx| -> Invited {
++        provide { sql.InTx(tx.id()) } {
++            if user_by_lower_email(invitation.email)? is .Some(user) {
++                .EmailUsed(move user)
++            } else if user_by_name(invitation.email)? is .Some(_) {
++                .NameTaken
++            } else {
++                insert_invited(invitation, now)?
++            }
++        }
++    })?
++}
++
++priv fn insert_invited(invitation: Invitation, now: std.time.Timestamp) -> Invited needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
++    let id = create_user(invitation.email, invitation.email, "", invitation.roles)?
++    let stamp_of_security = sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $id".scalar<str>()?
++    let token = kavita.auth.new_link_token(.Invite, id, stamp_of_security, "", now.ns / 1_000_000_000)?
++    let age = invitation.age_restriction
++    let unknowns = invitation.include_unknowns
++    // As many saves as the original makes: one to create, one per role, one for the rest.
++    let version = 2 + 2 * invitation.roles.len().to_i64()
++    let _ = sql"UPDATE AspNetUsers SET PasswordHash = NULL, EmailConfirmed = 0, AgeRestriction = $age, AgeRestrictionIncludeUnknowns = $unknowns, ConfirmationToken = $token, RowVersion = $version WHERE Id = $id".exec()?
++    grant_libraries(id, invitation)?
++    .Made { id, token }
++}
++
++@derive(sql.Row)
++priv struct LibraryName {
++    id: i64,
++    name: str,
++}
++
++/// Access to the libraries, each with its entry at the end of the side bar.
++priv fn grant_libraries(user_id: i64, invitation: Invitation) needs { sql.Db } fails { sql.Error } {
++    let all = invitation.roles.contains("Admin")
++    for library in sql"SELECT Id AS id, COALESCE(Name, '') AS name FROM Library ORDER BY Id".query_as<LibraryName>()? {
++        if !all && !invitation.libraries.contains(library.id) { continue }
++        let library_id = library.id
++        let name = library.name.clone()
++        let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($user_id, $library_id)".exec()?
++        // Stream type 4 is a library.
++        let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", LibraryId, StreamType, Visible, AppUserId) SELECT $name, 0, COALESCE(MAX(\"Order\"), 0) + 1, $library_id, 4, 1, $user_id FROM AppUserSideNavStream WHERE AppUserId = $user_id".exec()?
++    }
++}
++
++/// The `ConfirmationToken` of a user, empty when there is none.
++pub fn link_token_of(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
++    sql"SELECT COALESCE(ConfirmationToken, '') FROM AspNetUsers WHERE Id = $user_id".scalar_opt<str>()? ?? ""
++}
+diff --git a/server/src/db/users_list.blood b/server/src/db/users_list.blood
+new file mode 100644
+index 0000000..9ad744d
+--- /dev/null
++++ b/server/src/db/users_list.blood
+@@ -0,0 +1,73 @@
++/// What the list of people is made of: each one with their roles and libraries.
++namespace kavita.db
++
++@derive(sql.Row)
++pub struct MemberRow {
++    pub id: i64,
++    pub user_name: str,
++    pub email: Option<str>,
++    pub email_confirmed: bool,
++    pub age_restriction: i64,
++    pub age_restriction_include_unknowns: bool,
++    pub created: str,
++    pub created_utc: str,
++    pub last_active: str,
++    pub last_active_utc: str,
++    pub identity_provider: i64,
++}
++
++/// Everyone by name, or only those whose e-mail is confirmed.
++pub fn members(with_pending: bool) -> Vec<MemberRow> needs { sql.Db } fails { sql.Error } {
++    let all: i64 = if with_pending { 1 } else { 0 }
++    sql"""
++        SELECT Id AS id, COALESCE(UserName, '') AS user_name, Email AS email, EmailConfirmed AS email_confirmed,
++            AgeRestriction AS age_restriction, AgeRestrictionIncludeUnknowns AS age_restriction_include_unknowns,
++            Created AS created, CreatedUtc AS created_utc, LastActive AS last_active, LastActiveUtc AS last_active_utc,
++            IdentityProvider AS identity_provider
++        FROM AspNetUsers WHERE $all = 1 OR EmailConfirmed = 1 ORDER BY UserName, Id
++        """.query_as<MemberRow>()?
++}
++
++@derive(sql.Row)
++priv struct MemberRole { name: str }
++
++/// The roles in the order they were given, which is how the original lists them here.
++pub fn roles_as_given(user_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
++    let roles: Vec<str> = []
++    for row in sql"SELECT r.Name AS name FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE ur.UserId = $user_id AND r.Name IS NOT NULL ORDER BY ur.rowid".query_as<MemberRole>()? {
++        roles.push(row.name.clone())
++    }
++    roles
++}
++
++@derive(sql.Row)
++pub struct MemberLibraryRow {
++    pub id: i64,
++    pub name: Option<str>,
++    pub library_type: i64,
++    pub last_scanned: str,
++}
++
++pub fn libraries_of(user_id: i64) -> Vec<MemberLibraryRow> needs { sql.Db } fails { sql.Error } {
++    sql"SELECT l.Id AS id, l.Name AS name, l.Type AS library_type, l.LastScanned AS last_scanned FROM AppUserLibrary a JOIN Library l ON l.Id = a.LibrariesId WHERE a.AppUsersId = $user_id ORDER BY l.Id".query_as<MemberLibraryRow>()?
++}
++
++@derive(sql.Row)
++priv struct FolderRow { path: Option<str> }
++
++pub fn folders_of(library_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
++    let found: Vec<str> = []
++    for row in sql"SELECT Path AS path FROM FolderPath WHERE LibraryId = $library_id ORDER BY Id".query_as<FolderRow>()? {
++        found.push(row.path.clone() ?? "")
++    }
++    found
++}
++
++/// The name of every account, pending ones too.
++pub fn user_names() -> Vec<str> needs { sql.Db } fails { sql.Error } {
++    let found: Vec<str> = []
++    for row in sql"SELECT COALESCE(UserName, '') AS name FROM AspNetUsers ORDER BY Id".query_as<MemberRole>()? {
++        found.push(row.name.clone())
++    }
++    found
++}
+diff --git a/tests/scenarios/invites.json b/tests/scenarios/invites.json
+new file mode 100644
+index 0000000..b085ae4
+--- /dev/null
++++ b/tests/scenarios/invites.json
+@@ -0,0 +1,548 @@
++[
++ {
++  "name": "register",
++  "method": "POST",
++  "path": "/api/account/register",
++  "body": {
++   "username": "admin",
++   "email": "admin@example.org",
++   "password": "Password1!"
++  },
++  "save": {
++   "admin": "token"
++  },
++  "ignore": [
++   "preferences"
++  ]
++ },
++ {
++  "name": "invite without a token",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "a@b.co",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  }
++ },
++ {
++  "name": "invite",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "  Bob@Example.org ",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  },
++  "save": {
++   "bob": "emailLink~token=([^&]*)"
++  }
++ },
++ {
++  "name": "invite twice",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "bob@example.ORG",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite the admin",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "Admin@example.org",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite an existing name",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "admin",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite a bad name",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "bad name!@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: empty",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": "",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: null",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": "null",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: array",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": "[]",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: e-mail is a number",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": "{\"email\":5}",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: no e-mail",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": null,
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: blank e-mail and bad age",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "  ",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": 99,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: no roles",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z"
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: null roles",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": null,
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: null age",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": null
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: age lacks a property",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": 1
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: age lacks both",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {}
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: age rating as text",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": "8",
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: unknowns as text",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": 1,
++    "includeUnknowns": "true"
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: age is text",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [],
++   "ageRestriction": "x"
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: roles is text",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": "Login",
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: a role is a number",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    5
++   ],
++   "libraries": [],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: a library is a fraction",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [
++    1.5
++   ],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: a library is null",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "x@y.z",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [
++    null
++   ],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: trailing comma",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": "{\"email\":\"r@y.z\",}",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite: libraries as text, no e-mail address",
++  "method": "POST",
++  "path": "/api/account/invite",
++  "body": {
++   "email": "plainname",
++   "roles": [
++    "Login",
++    "Change Password"
++   ],
++   "libraries": [
++    "1"
++   ],
++   "ageRestriction": {
++    "ageRating": -1,
++    "includeUnknowns": true
++   }
++  },
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=2",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url with base",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=2&withBaseUrl=TRUE",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url: the admin",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url: nobody",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=99",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url: no id",
++  "method": "GET",
++  "path": "/api/account/invite-url",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url: bad id and flag",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=abc&withBaseUrl=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books:5000"
++  }
++ },
++ {
++  "name": "invite-url without a token",
++  "method": "GET",
++  "path": "/api/account/invite-url?userId=2"
++ }
++]
+\ No newline at end of file
+diff --git a/tests/scenarios/keys.json b/tests/scenarios/keys.json
+new file mode 100644
+index 0000000..f0931c0
+--- /dev/null
++++ b/tests/scenarios/keys.json
+@@ -0,0 +1,1333 @@
++[
++ {
++  "name": "no key without sign-in",
++  "method": "GET",
++  "path": "/api/account/auth-keys"
++ },
++ {
++  "name": "register",
++  "method": "POST",
++  "path": "/api/account/register",
++  "body": {
++   "username": "admin",
++   "password": "Passw0rd!",
++   "email": "a@b.com"
++  },
++  "save": {
++   "admin": "token"
++  },
++  "ignore": [
++   "preferences",
++   "kavitaVersion"
++  ]
++ },
++ {
++  "name": "list",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "opds-url ?authKeyId=1",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?AUTHKEYID=%201%20",
++  "method": "GET",
++  "path": "/api/account/opds-url?AUTHKEYID=%201%20",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=0x3",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=0x3",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=1&authKeyId=999",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1&authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=999",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=-1",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=-1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ",
++  "method": "GET",
++  "path": "/api/account/opds-url",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=abc",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=1.0",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1.0",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url ?authKeyId=2147483648",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=2147483648",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "opds-url without sign-in",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1"
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=1",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?AUTHKEYID=%201%20",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?AUTHKEYID=%201%20",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=0x3",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=0x3",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=1&authKeyId=999",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=1&authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=999",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=-1",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=-1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=abc",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=1.0",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=1.0",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url ?authKeyId=2147483648",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=2147483648",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81"
++  },
++  "ignore": [
++   "traceId"
++  ]
++ },
++ {
++  "name": "kobo-sync-url without sign-in",
++  "method": "GET",
++  "path": "/api/account/kobo-sync-url?authKeyId=1"
++ },
++ {
++  "name": "proxy",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81",
++   "X-Forwarded-Proto": "https",
++   "X-Forwarded-Host": "pub.example"
++  }
++ },
++ {
++  "name": "proxy lists",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81",
++   "X-Forwarded-Proto": "http, https",
++   "X-Forwarded-Host": "a.example, b.example:9"
++  }
++ },
++ {
++  "name": "bad forwarded host",
++  "method": "GET",
++  "path": "/api/account/opds-url?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Host": "books.test:81",
++   "X-Forwarded-Host": "bad host/x"
++  }
++ },
++ {
++  "name": "create no body",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Content-Type": "application/json"
++  },
++  "body": ""
++ },
++ {
++  "name": "create null",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "null"
++ },
++ {
++  "name": "create empty object",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "{}"
++ },
++ {
++  "name": "create array",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "[]"
++ },
++ {
++  "name": "create cut short",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "{\"keyLength\":8,\"name\":\"x\""
++ },
++ {
++  "name": "create trailing",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "{\"keyLength\":8,\"name\":\"x\"}x"
++ },
++ {
++  "name": "create trailing without name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "{\"keyLength\":8}x"
++ },
++ {
++  "name": "create no length",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "name": "x"
++  }
++ },
++ {
++  "name": "create no name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8
++  }
++ },
++ {
++  "name": "create short",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 7,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create long",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 33,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create zero",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 0,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create huge",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 99999999999,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create fraction",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8.5,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create null length",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": null,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create true",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": true,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create object",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": {},
++   "name": "x"
++  }
++ },
++ {
++  "name": "create padded",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": " 8",
++   "name": "x"
++  }
++ },
++ {
++  "name": "create decimal text",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": "8.0",
++   "name": "x"
++  }
++ },
++ {
++  "name": "create empty text",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": "",
++   "name": "x"
++  }
++ },
++ {
++  "name": "create min int",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": -2147483648,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create null name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": null
++  }
++ },
++ {
++  "name": "create empty name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": ""
++  }
++ },
++ {
++  "name": "create blank name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "  "
++  }
++ },
++ {
++  "name": "create number name",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": 5
++  }
++ },
++ {
++  "name": "create blank name and short",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 0,
++   "name": ""
++  }
++ },
++ {
++  "name": "create number expiry",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "x",
++   "expiresUtc": 5
++  }
++ },
++ {
++  "name": "create wrong case property",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "KEYLENGTH": 8.5,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create as text",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Content-Type": "text/plain"
++  },
++  "body": "{\"keyLength\":8,\"name\":\"x\"}"
++ },
++ {
++  "name": "create without sign-in",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "body": {
++   "keyLength": 8,
++   "name": "x"
++  }
++ },
++ {
++  "name": "create first",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "KEYLENGTH": "+12",
++   "Name": "first"
++  },
++  "save": {
++   "mine": "key",
++   "first": "id"
++  }
++ },
++ {
++  "name": "create taken first",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "first"
++  }
++ },
++ {
++  "name": "create taken FIRST",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "FIRST"
++  }
++ },
++ {
++  "name": "create taken opds",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "opds"
++  }
++ },
++ {
++  "name": "create taken kobo sync",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "kobo sync"
++  }
++ },
++ {
++  "name": "create taken Image-Only",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "Image-Only"
++  }
++ },
++ {
++  "name": "create taken before bad date",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "opds",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "create umlaut",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "ümlaut"
++  }
++ },
++ {
++  "name": "create umlaut taken",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "ÜMLAUT"
++  }
++ },
++ {
++  "name": "create spaced",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": " first"
++  }
++ },
++ {
++  "name": "create expiry None",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e0",
++   "expiresUtc": null
++  }
++ },
++ {
++  "name": "create expiry ''",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e1",
++   "expiresUtc": ""
++  }
++ },
++ {
++  "name": "create expiry '2030-01-02'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e2",
++   "expiresUtc": "2030-01-02"
++  },
++  "save": {
++   "dated": "id"
++  }
++ },
++ {
++  "name": "create expiry '2030-1-2'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e3",
++   "expiresUtc": "2030-1-2"
++  }
++ },
++ {
++  "name": "create expiry '2030-01'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e4",
++   "expiresUtc": "2030-01"
++  }
++ },
++ {
++  "name": "create expiry '01/02/2030'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e5",
++   "expiresUtc": "01/02/2030"
++  }
++ },
++ {
++  "name": "create expiry '2030-01-02 03:04'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e6",
++   "expiresUtc": "2030-01-02 03:04"
++  }
++ },
++ {
++  "name": "create expiry '2030-01-02T03:04:05'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e7",
++   "expiresUtc": "2030-01-02T03:04:05"
++  }
++ },
++ {
++  "name": "create expiry '2030-01-02T03:04:05Z'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e8",
++   "expiresUtc": "2030-01-02T03:04:05Z"
++  }
++ },
++ {
++  "name": "create expiry '2030-01-02T03:04:05+02:00'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e9",
++   "expiresUtc": "2030-01-02T03:04:05+02:00"
++  }
++ },
++ {
++  "name": "create expiry '9999-12-31'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e10",
++   "expiresUtc": "9999-12-31"
++  }
++ },
++ {
++  "name": "create expiry '2000-01-01T00:00:00Z'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 32,
++   "name": "e11",
++   "expiresUtc": "2000-01-01T00:00:00Z"
++  }
++ },
++ {
++  "name": "create bad expiry ' '",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": " "
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '2030'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "2030"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '2030-13-01'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "2030-13-01"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '2029-02-29'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "2029-02-29"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '2030-01-02T03'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "2030-01-02T03"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '2030-01-02T24:00:00'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "2030-01-02T24:00:00"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "create bad expiry '9999-12-31T23:59:59-01:00'",
++  "method": "POST",
++  "path": "/api/account/create-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "bad",
++   "expiresUtc": "9999-12-31T23:59:59-01:00"
++  },
++  "ignore": [
++   "details"
++  ]
++ },
++ {
++  "name": "list after creating",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "sign in with the new key",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "x-api-key": "{mine}"
++  },
++  "ignore": [
++   "*.lastAccessedAtUtc"
++  ]
++ },
++ {
++  "name": "rotate opds",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 16,
++   "name": "ignored",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "rotate dated",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId={dated}",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 16,
++   "name": "ignored",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "rotate nothing ?authKeyId=999",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 16,
++   "name": "ignored",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "rotate nothing ",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 16,
++   "name": "ignored",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "rotate bad id",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 16,
++   "name": "ignored",
++   "expiresUtc": "garbage"
++  }
++ },
++ {
++  "name": "rotate bad id and length",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 6,
++   "name": "q"
++  }
++ },
++ {
++  "name": "rotate bad id and fraction",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": "{\"keyLength\":6.5,\"name\":\"q\"}"
++ },
++ {
++  "name": "rotate bad id no body",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}",
++   "Content-Type": "application/json"
++  },
++  "body": ""
++ },
++ {
++  "name": "rotate short",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 7,
++   "name": "q"
++  }
++ },
++ {
++  "name": "rotate no name",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8
++  }
++ },
++ {
++  "name": "rotate mine",
++  "method": "POST",
++  "path": "/api/account/rotate-auth-key?authKeyId={first}",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "body": {
++   "keyLength": 8,
++   "name": "q"
++  },
++  "save": {
++   "rotated": "key"
++  },
++  "ignore": [
++   "lastAccessedAtUtc"
++  ]
++ },
++ {
++  "name": "old key refused",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "x-api-key": "{mine}"
++  }
++ },
++ {
++  "name": "delete opds",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=1",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete image-only",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=2",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete nothing",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=999",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete no id",
++  "method": "DELETE",
++  "path": "/api/account/auth-key",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete bad id",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=abc",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete without sign-in",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=3"
++ },
++ {
++  "name": "delete kobo",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=3",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete kobo again",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId=3",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "delete mine",
++  "method": "DELETE",
++  "path": "/api/account/auth-key?authKeyId={first}",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "deleted key refused",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "x-api-key": "{rotated}"
++  }
++ },
++ {
++  "name": "rotate all",
++  "method": "POST",
++  "path": "/api/account/rotate-all-keys",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  }
++ },
++ {
++  "name": "list after rotating",
++  "method": "GET",
++  "path": "/api/account/auth-keys",
++  "headers": {
++   "Authorization": "Bearer {admin}"
++  },
++  "ignore": [
++   "*.lastAccessedAtUtc"
++  ]
++ },
++ {
++  "name": "rotate all without sign-in",
++  "method": "POST",
++  "path": "/api/account/rotate-all-keys"
++ }
++]
+\ No newline at end of file
+diff --git a/tools/compare/compare.py b/tools/compare/compare.py
+index 0b51299..91dcd9a 100755
+--- a/tools/compare/compare.py
++++ b/tools/compare/compare.py
+@@ -5,6 +5,8 @@ Usage: compare.py SCENARIO.json REFERENCE_URL BLOOD_URL
+ 
+ A scenario is a list of steps:
+   {"name", "method", "path", "body"?, "headers"?, "save"?: {"var": "json.path"}, "ignore"?: ["json.path"]}
++A saved path may end in "~regex": the first group is saved, percent-decoded. The token of a link
++is masked.
+ "{var}" in a path, body or header is replaced by that server's own saved value, so tokens and ids
+ never cross between servers. Values that differ on every run are masked by shape, not dropped: a
+ missing token still shows up as a difference.
+@@ -13,6 +15,7 @@ import json
+ import re
+ import sys
+ import urllib.error
++import urllib.parse
+ import urllib.request
+ 
+ HEADERS = ("content-type", "x-frame-options", "content-security-policy", "location")
+@@ -21,6 +24,8 @@ SHAPES = [
+     ("<jwt>", re.compile(r"^eyJ[\w-]+\.[\w-]+\.[\w-]+$")),
+ ]
+ SECRET_KEYS = {"refreshToken", "apiKey", "key", "traceId"}
++# The API key at the end of a feed address, so that the rest of the address is still compared.
++FEED_KEY = re.compile(r"(/(?:api/opds|Kobo)/)[A-Za-z0-9]{8,32}$")
+ 
+ 
+ def mask(value, key=None):
+@@ -31,9 +36,11 @@ def mask(value, key=None):
+     if isinstance(value, str):
+         if key in SECRET_KEYS and value:
+             return f"<{key}>"
++        value = re.sub(r"(?<=[?&]token=)[^&]+", "<token>", value)
+         for name, shape in SHAPES:
+             if shape.match(value):
+                 return name
++        return FEED_KEY.sub(r"\1<key>", value)
+     return value
+ 
+ 
+@@ -84,7 +91,9 @@ def call(base, step, saved):
+     except ValueError:
+         body = raw.decode("utf-8", "replace")
+     for name, path in step.get("save", {}).items():
+-        saved[name] = lookup(body, path)
++        path, _, pattern = path.partition("~")
++        found = lookup(body, path)
++        saved[name] = urllib.parse.unquote(re.search(pattern, found)[1]) if pattern else found
+     body = mask(body)
+     for path in step.get("ignore", []):
+         drop(body, path)

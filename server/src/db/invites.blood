@@ -77,8 +77,10 @@ priv struct LibraryName {
 /// Access to the libraries, each with its entry at the end of the side bar.
 priv fn grant_libraries(user_id: i64, invitation: Invitation) needs { sql.Db } fails { sql.Error } {
     let all = invitation.roles.contains("Admin")
+    let asked = Set.new<i64>()
+    for id in invitation.libraries { let _ = asked.insert(id) }
     for library in sql"SELECT Id AS id, COALESCE(Name, '') AS name FROM Library ORDER BY Id".query_as<LibraryName>()? {
-        if !all && !invitation.libraries.contains(library.id) { continue }
+        if !all && !asked.contains(library.id) { continue }
         let library_id = library.id
         let name = library.name.clone()
         let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($user_id, $library_id)".exec()?
@@ -90,4 +92,32 @@ priv fn grant_libraries(user_id: i64, invitation: Invitation) needs { sql.Db } f
 /// The `ConfirmationToken` of a user, empty when there is none.
 pub fn link_token_of(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
     sql"SELECT COALESCE(ConfirmationToken, '') FROM AspNetUsers WHERE Id = $user_id".scalar_opt<str>()? ?? ""
+}
+
+/// Whether `presented` is the user's stored link token and holds for `purpose` and `subject` at
+/// `now` (Unix seconds).
+pub fn link_holds(presented: str, purpose: kavita.auth.LinkPurpose, user_id: i64, subject: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = user_by_id(user_id)? else { return false }
+    let stored = link_token_of(user_id)?
+    kavita.auth.link_token_good(presented, stored, purpose, user_id, user.security_stamp.clone() ?? "", subject, now)
+}
+
+/// Gives the invited user the name and password, and uses up the link: the new stamp voids it.
+/// The row's version grows by as much as the original's saves make it grow.
+pub fn finish_invitation(user_id: i64, name: str, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let wanted = normalized(name)
+    let _ = sql"UPDATE AspNetUsers SET UserName = $name, NormalizedUserName = $wanted, EmailConfirmed = 1, ConfirmationToken = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 8 WHERE Id = $user_id".exec()?
+    set_password(user_id, hash, true)?
+}
+
+/// Puts the new address on the user and uses up the link.
+pub fn finish_email_change(user_id: i64, email: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let wanted = normalized(email)
+    let _ = sql"UPDATE AspNetUsers SET Email = $email, NormalizedEmail = $wanted, EmailConfirmed = 1, ConfirmationToken = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 7 WHERE Id = $user_id".exec()?
+    renew_security_stamp(user_id)?
+}
+
+/// Keeps `token` as the user's one link.
+pub fn store_link_token(user_id: i64, token: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET ConfirmationToken = $token, RowVersion = min(RowVersion, 9223372036854775000) + 2 WHERE Id = $user_id".exec()?
 }
