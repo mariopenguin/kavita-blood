@@ -313,3 +313,110 @@ test "people restrict what they see, when they may" {
         }
     }
 }
+
+priv fn login_status(name: str, password: str) -> u16 needs { http.Exchange } {
+    post_as("/api/account/login", "", "{\"username\":\"$name\",\"password\":\"$password\"}").status
+}
+
+priv fn row_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT UserName || ' ' || Email || ' ' || EmailConfirmed || ' ' || SecurityStamp || ' ' || COALESCE(PasswordHash, '') FROM AspNetUsers WHERE Id = $user".scalar<str>()?
+}
+
+test "people change their own name and address, and nobody else's" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("self")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (_, admin) = person_with_token("boss", ["Admin"])?
+            let (amy, may) = person_with_token("amy", ["Login"])?
+            let (bea, other) = person_with_token("bea", ["Login"])?
+            let first = kavita.auth.hash_password("Passw0rd!")?
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = $first, EmailConfirmed = 1".exec()?
+            let long = "é".repeat(1000)
+
+            let names = "/api/account/update/username"
+            assert post_as(names, "", "{}").status == 401
+            assert answered(post_as(names, may, "{\"username\":\"\"}"))? == "400 Invalid payload"
+            assert answered(post_as(names, may, "{\"username\":null}"))? == "400 Invalid payload"
+            assert post_as(names, may, "{}").status == 400
+            assert answered(post_as(names, may, "{\"username\":\"BOSS\"}"))? == "400 Username already taken"
+            for value in ["é", " ", long.clone()] {
+                assert answered(post_as(names, may, "{\"username\":\"$value\"}"))? == "400 Invalid username"
+            }
+            assert raw_post(names, "{\"username\":\"", "\"}") < 500
+            assert answered(post_as(names, may, "{\"username\":\"amy\"}"))? == "200 "
+            assert answered(post_as(names, other, "{\"username\":\"bee\"}"))? == "200 "
+            assert row_of(bea)?.starts_with("bee bea@x 1 STAMP-bea ")
+
+            let mail = "/api/account/update/email"
+            let before = row_of(amy)?
+            for body in ["null", "{}", "{\"email\":\"a@b.co\"}", "{\"email\":\"\",\"password\":\"\"}"] {
+                assert answered(post_as(mail, may, body))? == "400 Invalid payload"
+            }
+            for value in ["é", "wrong-one", long.clone()] {
+                assert answered(post_as(mail, may, "{\"email\":\"a@b.co\",\"password\":\"$value\"}"))? == "400 You are not permitted to this operation"
+            }
+            assert answered(post_as(mail, may, "{\"email\":\"amy@x\",\"password\":\"Passw0rd!\"}"))? == "400 Nothing to do"
+            assert answered(post_as(mail, may, "{\"email\":\"BOSS@x\",\"password\":\"Passw0rd!\"}"))? == "400 You cannot share emails across multiple accounts"
+            assert raw_post(mail, "{\"password\":\"Passw0rd!\",\"email\":\"", "\"}") < 500
+            assert row_of(amy)? == before
+            assert answered(post_as(mail, may, "{\"email\":\"new@x.com\",\"password\":\"Passw0rd!\"}"))? == "200 {\"emailLink\":\"\",\"emailSent\":false,\"invalidEmail\":false}"
+            assert row_of(amy)? == before
+            let token = sql"SELECT ConfirmationToken FROM AspNetUsers WHERE Id = $amy".scalar<str>()?
+            assert post_as("/api/account/confirm-email-update", "", "{\"email\":\"new@x.com\",\"token\":\"$token\"}").status == 200
+            assert row_of(amy)?.starts_with("amy new@x.com 1 ")
+        }
+    }
+}
+
+test "a password is changed by its owner, who knows it, or by an admin" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("reset")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (_, admin) = person_with_token("boss", ["Admin"])?
+            let (amy, may) = person_with_token("amy", ["Login", "Change Password"])?
+            let (_, may_not) = person_with_token("bea", ["Login"])?
+            let first = kavita.auth.hash_password("Passw0rd!")?
+            let _ = sql"UPDATE AspNetUsers SET PasswordHash = $first, EmailConfirmed = 1".exec()?
+            let path = "/api/account/reset-password"
+            let before = row_of(amy)?
+            let long = "é".repeat(1000)
+
+            assert post_as(path, "", "{}").status == 401
+            assert post_as(path, may, "{}").status == 400
+            assert post_as(path, may, "{\"userName\":\"amy\",\"password\":\"abc\"}").status == 400
+            assert post_as(path, may, "{\"userName\":\"amy\",\"password\":\"$long\",\"oldPassword\":\"Passw0rd!\"}").status == 400
+            for name in ["é", long.clone(), "AMY"] {
+                assert answered(post_as(path, may, "{\"userName\":\"$name\",\"password\":\"Passw0rd2\"}"))? == "200 "
+            }
+            assert post_as(path, may_not, "{\"userName\":\"bea\",\"password\":\"Passw0rd2\",\"oldPassword\":\"Passw0rd!\"}").status == 401
+            assert post_as(path, may, "{\"userName\":\"bea\",\"password\":\"Passw0rd2\"}").status == 401
+            assert answered(post_as(path, may, "{\"userName\":\"amy\",\"password\":\"Passw0rd2\"}"))?.contains("existing password")
+            for old in ["é", "wrong-one", long.clone()] {
+                assert answered(post_as(path, may, "{\"userName\":\"amy\",\"password\":\"Passw0rd2\",\"oldPassword\":\"$old\"}"))? == "400 Invalid Password"
+            }
+            assert raw_post(path, "{\"userName\":\"amy\",\"password\":\"Passw0rd2\",\"oldPassword\":\"", "\"}") < 500
+            assert post_as(path, admin, "{\"userName\":\"boss\",\"password\":\"Passw0rd2\"}").status == 500
+            assert row_of(amy)? == before
+            assert sql"SELECT AccessFailedCount FROM AspNetUsers WHERE Id = $amy".scalar<i64>()? == 0
+
+            // Staying signed in keeps the stamp.
+            let kept = post_as(path, may, "{\"userName\":\"amy\",\"password\":\"Passw0rd2\",\"oldPassword\":\"Passw0rd!\",\"logoutOtherDevices\":false}")
+            assert kept.status == 200
+            assert get("/api/account", may).status == 200
+            assert login_status("amy", "Passw0rd2") == 200
+
+            assert post_as(path, may, "{\"userName\":\"amy\",\"password\":\"Passw0rd3\",\"oldPassword\":\"Passw0rd2\"}").status == 200
+            assert get("/api/account", may).status == 401
+            assert login_status("amy", "Passw0rd2") == 401
+
+            assert answered(post_as(path, admin, "{\"userName\":\"amy\",\"password\":\"Passw0rd4\"}"))? == "200 "
+            assert login_status("amy", "Passw0rd4") == 200
+        }
+    }
+}

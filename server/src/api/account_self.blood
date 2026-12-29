@@ -1,4 +1,4 @@
-/// What people change of their own account: the age restriction.
+/// What people change of their own account: the age restriction, the name, the address and the password.
 namespace kavita.api
 
 /// `POST /api/account/update/age-restriction`. An admin is never restricted.
@@ -23,4 +23,132 @@ pub fn update_age_answer(req: http.Request, caller_id: i64) -> http.Response nee
         kavita.db.set_age_restriction(caller_id, rating, unknowns)?
     }
     ok_empty()
+}
+
+priv const NAME_DTO: str = "UpdateUsernameRequestDto"
+
+/// `POST /api/account/update/username`. Sessions go on: the original keeps the stamp.
+pub fn update_username_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    let properties: Vec<Property> = [demanded("username", .Text)]
+    let got = match move read_dto(req, NAME_DTO, "dto", properties.view_of(), false) {
+        .Values(found) => found,
+        .Nothing => return fail_nothing()?,
+        .Refused(response) => return response,
+    }
+    let name = text_given(got.view_of(), 0) ?? ""
+    let locale = kavita.db.locale_of(caller_id)?
+    let .Some(user) = kavita.db.user_by_id(caller_id)? else { return refusal("invalid-payload", locale) }
+    if name.is_empty() { return refusal("invalid-payload", locale) }
+    if kavita.db.is_managed_elsewhere(caller_id)? { return refusal("oidc-managed", locale) }
+    if user.user_name == name { return ok_empty() }
+    match kavita.db.rename_user(caller_id, name)? {
+        .Some(key) => refusal(key, locale),
+        .None => ok_empty(),
+    }
+}
+
+/// `POST /api/account/update/email`. The address changes only once the link is confirmed. No
+/// e-mail is sent and the link is told to nobody.
+pub fn update_email_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, Failed } {
+    let properties: Vec<Property> = [optional("email", .Text), optional("password", .Text)]
+    let got = match move read_dto(req, "UpdateEmailDto", "dto", properties.view_of(), true) {
+        .Values(found) => found,
+        .Nothing => {
+            let none: Vec<Got> = []
+            none
+        },
+        .Refused(response) => return response,
+    }
+    let email = text_given(got.view_of(), 0) ?? ""
+    let password = text_given(got.view_of(), 1) ?? ""
+    let locale = kavita.db.locale_of(caller_id)?
+    let .Some(user) = kavita.db.user_by_id(caller_id)? else { return refusal("invalid-payload", locale) }
+    if email.is_empty() || password.is_empty() { return refusal("invalid-payload", locale) }
+    if kavita.db.is_managed_elsewhere(caller_id)? { return refusal("oidc-managed", locale) }
+    let stored = user.password_hash.clone() ?? ""
+    if !kavita.auth.PasswordCheck.matches(stored, password) { return refusal("permission-denied", locale) }
+    let old = user.email.clone() ?? ""
+    if old == email { return refusal("nothing-to-do", locale) }
+    if kavita.db.user_by_lower_email(email)?.is_some() { return refusal("share-multiple-emails", locale) }
+    let token = kavita.auth.new_link_token(.EmailChange, caller_id, user.security_stamp.clone() ?? "", email, unix_now()) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    kavita.db.store_link_token(caller_id, token)?
+    ok_json(InviteAnswer { email_link: "", email_sent: false, invalid_email: !is_email(old) })
+}
+
+priv const PASSWORD_DTO: str = "ResetPasswordDto"
+
+/// The answer to a password the caller changed for themselves.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct FreshTokens {
+    token: str,
+    refresh_token: str,
+}
+
+@derive(std.Json)
+priv struct ApiError {
+    status: u16,
+    message: str,
+    details: Option<str>,
+}
+
+/// `POST /api/account/reset-password`: one's own password, which takes the old one, or as an
+/// admin anyone's. A wrong old password is not counted towards the lockout, as in the original.
+pub fn reset_password_answer(req: http.Request, caller: Caller, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, kavita.auth.PasswordCheck } fails { sql.Error, Failed } {
+    let properties: Vec<Property> = [
+        optional("userName", .Text), optional("password", .Text), optional("oldPassword", .Text), optional("logoutOtherDevices", .Flag),
+    ]
+    let got = match move read_dto(req, PASSWORD_DTO, "resetPasswordDto", properties.view_of(), false) {
+        .Values(found) => found,
+        .Nothing => return fail_nothing()?,
+        .Refused(response) => return response,
+    }
+    let labels: Vec<str> = ["UserName", "Password"]
+    let values: Vec<Option<str>> = [text_given(got.view_of(), 0), text_given(got.view_of(), 1)]
+    let errors = dto_errors(labels.view_of(), values.view_of())
+    if !errors.is_empty() { return validation(errors) }
+    let name = text_given(got.view_of(), 0) ?? ""
+    let password = text_given(got.view_of(), 1) ?? ""
+    let old = text_given(got.view_of(), 2)
+    let logout = switch_given(got.view_of(), 3, true)
+
+    // The name is matched as it is written; an unknown one is not told apart.
+    let .Some(user) = kavita.db.user_by_name(name)? else { return ok_empty() }
+    if user.user_name != name { return ok_empty() }
+    let locale = kavita.db.locale_of(caller.user_id)?
+    let admin = caller.is_admin()
+    let own = name == caller.username
+    if !admin && (!own || !caller.roles.contains("Change Password")) { return text(401, translate("permission-denied", locale)) }
+    if !admin && (old ?? "").is_empty() {
+        return json(400, ApiError { status: 400, message: translate("password-required", locale), details: .None })
+    }
+    if kavita.db.is_managed_elsewhere(user.id)? { return refusal("oidc-managed", kavita.db.locale_of(user.id)?) }
+    let checked = user.password_hash.clone() ?? ""
+    if own {
+        // The original fails when an admin leaves out their own old password.
+        let .Some(given) = old else { fail failed("no old password") }
+        if !kavita.auth.PasswordCheck.matches(checked, given) { return refusal("invalid-password", locale) }
+    }
+    let hash = hashed(password)?
+    let stored = kavita.db.change_password(user.id, hash, if own { .Some(checked) } else { .None }, logout) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        e => fail e,
+    }
+    if !stored { return refusal("invalid-password", locale) }
+    if user.id != caller.user_id { return ok_empty() }
+    let .Some(changed) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
+    let token = access_token(changed, token_key)?
+    let refresh_token = kavita.auth.new_refresh_token() catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
+    ok_json(FreshTokens { token, refresh_token })
+}
+
+/// Who asks, on a route that lets nobody else in.
+pub fn known_caller(caller: Option<Caller>) -> Caller fails { Failed } {
+    let .Some(known) = caller else { fail failed("no caller") }
+    Caller { user_id: known.user_id, username: known.username.clone(), roles: known.roles.clone() }
 }

@@ -108,8 +108,8 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 6.3 Borrar un usuario
 - [x] 6.4 Editar roles y bibliotecas
 - [x] 6.5 Límite de edad
-- [ ] 6.6 Cambiar nombre y correo
-- [ ] 6.7 Cambiar contraseña
+- [x] 6.6 Cambiar nombre y correo
+- [x] 6.7 Cambiar contraseña
 - [x] 6.8 Invitar y ver el enlace
 - [x] 6.9 Confirmar invitación y cambio de correo
 - [x] 6.10 Contraseña olvidada

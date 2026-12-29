@@ -54,3 +54,21 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
 ## 6.5 Age restriction
 - `POST /api/account/update/age-restriction` (`api/account_self.blood`, `db/users_self.blood`):
   needs Change Restriction or Admin; an admin is never restricted; the stamp stays.
+
+## 6.6 Own user name and e-mail
+- `update/username`, `update/email` (`api/account_self.blood`). Neither renews the stamp. A change
+  of address stores an `.EmailChange` link token, which `confirm-email-update` accepts (tested).
+- No e-mail is sent and the link is neither returned nor logged, so without another way to hand it
+  out the change cannot be completed.
+- Deviation: for an old address that is no address the original takes the confirmation off the
+  account, which with no e-mail could lock it out; here the account stays confirmed.
+
+## 6.7 Password
+- `reset-password`. One's own takes the old one; an admin changes another's without. A wrong old
+  password answers `Invalid Password` and, as in the original, is not counted towards the lockout
+  (concern: a stolen session can guess without limit). `logoutOtherDevices: false` keeps the
+  stamp, so an outstanding reset link stays good too.
+
+## Where a request hashes or checks a password
+`reset-password` and `update/email` are on the password workers' lane, as are register, login,
+`confirm-email` and `confirm-password-reset`.
