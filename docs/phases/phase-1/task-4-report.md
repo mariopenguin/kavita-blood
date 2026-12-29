@@ -222,3 +222,32 @@ Read: `docs/guide/concurrency.md` and `traps.md`, `pkg/http/server/worker.blood`
 
 Tests (seen failing: `integer_overflow` in `admit`, `401 != 200`): one in `key_access_tests.blood`,
 one in `login_review_tests.blood`.
+
+### 4.8d-2 Passwords on worker threads
+**To send a route to the workers:** add its `Action` to the `Worker` arm of `add_routes`
+(`api/routes.blood`), and its path to the list in the test "only the routes that hash or check a
+password go to the workers". Nothing else: the worker runs the same `respond` as the server thread.
+
+- On the workers: `register`, `login`, `confirm-email`. Task 6's password changes must be added.
+- `password_workers.blood`: up to four threads (three on four cores), room for 64 requests queued,
+  running or unwritten. Each job opens its own connection, `trusted`, which skips SQLite's walk of
+  the whole file that start-up has already done.
+- One handle that waits for other writers, also for noting a key's access: the `busy_ms: 0` one of
+  the server thread has no purpose here. The once-a-minute memory of failed notes lasts one request.
+- A full queue gets the library's `503 Service Unavailable` with `Retry-After: 1`. The web client
+  treats it as an ordinary error: the interceptor's default case shows its generic toast and the
+  sign-in form shows the body. It does not sign anyone out, as a `401` would.
+- A client that hangs up while waiting: its request is still worked on, the answer is discarded and
+  the place is free again. A locked database: `500` after five seconds. A trap ends the process.
+
+Tests (`password_workers_tests.blood`, through a real server; seen failing: two sign-ins at once both
+`200` where one place existed, and `confirm-email` answered on the server thread).
+
+Against the original with these workers: `account.json` 123/123, `sessions.json` 11/11,
+`invites.json` 34/34 equal. One sign-in on an idle server takes some 105 ms, 73 ms before: the
+connection opened for it.
+
+Concerns
+- 64 requests that nobody waits for delay or refuse real sign-ins for about two seconds; a steady
+  flood keeps sign-in closed. Other requests are not affected.
+- The server thread can wait in SQLite's busy handler while a worker writes (milliseconds).

@@ -62,7 +62,7 @@ test "a listen failure names the address and port" {
 }
 
 test "a database that cannot be opened is named, not left to a bare failure" {
-    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
         let t = std.r#test.TempDir.with_prefix("main")?
         let dir = t.path().clone()
         defer std.r#test.TempDir.close_quiet(move t)

@@ -44,6 +44,7 @@ pub enum Action {
     HasProfileShared,
     HasReadingProgress,
     HasLibraryAccess,
+    DeleteUser,
     Invite,
     InviteUrl,
     ConfirmEmail,
@@ -106,6 +107,7 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/users/has-profile-shared", .SignedIn, .HasProfileShared),
         route(.Get, "/api/users/has-reading-progress", .SignedIn, .HasReadingProgress),
         route(.Get, "/api/users/has-library-access", .SignedIn, .HasLibraryAccess),
+        route(.Delete, "/api/users/delete-user", .Admin, .DeleteUser),
         route(.Post, "/api/account/invite", .Admin, .Invite),
         route(.Get, "/api/account/invite-url", .Admin, .InviteUrl),
         route(.Post, "/api/account/confirm-email", .Anyone, .ConfirmEmail),
@@ -125,7 +127,11 @@ pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteC
             }
         }
         let pattern = canonical_pattern(table[i].segments.view_of())
-        b.add(table[i].method, pattern, i.to_u32())?
+        match table[i].action {
+            // These hash a password, which is slow: a thread of their own answers them.
+            .Register | .Login | .ConfirmEmail => b.add_with_plan(table[i].method, pattern, i.to_u32(), http.BodyPlan.Worker {})?,
+            _ => b.add(table[i].method, pattern, i.to_u32())?,
+        }
     }
 }
 
@@ -231,6 +237,7 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .HasProfileShared => has_profile_shared_answer(req)?,
             .HasReadingProgress => has_reading_progress_answer(req, caller_id(caller)?)?,
             .HasLibraryAccess => has_library_access_answer(req, caller_id(caller)?)?,
+            .DeleteUser => delete_user_answer(req, caller_id(caller)?)?,
             .Invite => invite_answer(req, caller_id(caller)?)?,
             .InviteUrl => invite_url_answer(req, caller_id(caller)?)?,
             .ConfirmEmail => confirm_email_answer(req, token_key)?,
