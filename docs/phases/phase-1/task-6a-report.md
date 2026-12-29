@@ -50,3 +50,7 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
   `500` request changes nothing (the original has by then removed all roles for an unknown role,
   and keeps a new identity provider after a later refusal); `"admin"` is the admin role (the
   original gives the role but treats the account as not an admin).
+
+## 6.5 Age restriction
+- `POST /api/account/update/age-restriction` (`api/account_self.blood`, `db/users_self.blood`):
+  needs Change Restriction or Admin; an admin is never restricted; the stamp stays.

@@ -1,0 +1,26 @@
+/// What people change of their own account: the age restriction.
+namespace kavita.api
+
+/// `POST /api/account/update/age-restriction`. An admin is never restricted.
+pub fn update_age_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    let properties: Vec<Property> = [optional("ageRating", .AgeRating), optional("includeUnknowns", .Flag)]
+    let got = match move read_dto(req, "UpdateAgeRestrictionDto", "dto", properties.view_of(), false) {
+        .Values(found) => found,
+        .Nothing => return fail_nothing()?,
+        .Refused(response) => return response,
+    }
+    let rating = number_given(got.view_of(), 0, 0)
+    if !is_age_rating(rating) { return validation([("AgeRating", "The field AgeRating is invalid.")]) }
+    let unknowns = switch_given(got.view_of(), 1, false)
+    let locale = kavita.db.locale_of(caller_id)?
+    if kavita.db.is_managed_elsewhere(caller_id)? { return refusal("oidc-managed", locale) }
+    let roles = kavita.db.roles_of(caller_id)?
+    let admin = roles.contains("Admin")
+    if !admin && !roles.contains("Change Restriction") { return refusal("permission-denied", locale) }
+    if admin {
+        kavita.db.set_age_restriction(caller_id, -1, true)?
+    } else {
+        kavita.db.set_age_restriction(caller_id, rating, unknowns)?
+    }
+    ok_empty()
+}
