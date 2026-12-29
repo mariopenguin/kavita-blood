@@ -8,6 +8,7 @@ Project: a GPL-3.0 port of the GPL-3.0 book server Kavita v0.9.2 to the Blood la
 - Original source: /home/user/kavita-blood/.reference/src/kavita. The original running: `tools/reference/start.sh PORT`, with your own port only. It prints the pid; stop only that pid. To try odd database contents, stop it, change a copy with Python's sqlite3, start it on the copy.
 - Blood: `export PATH=$HOME/.blood/bin:$PATH`; /root/.blood/toolchains/v0.0.25/share/skill/SKILL.md and its references; `blood show --sig NAME`; library source in /home/user/kavita-blood/.reference/src/blood. Do not write Blood from memory.
 - A failed index, slice or overflow ends the whole server. Never do those on data from a request or the database.
+  Cutting text by position also ends it when the cut falls inside a character: `é` in a header did exactly that. Every value from outside gets a test with `é`, a raw 0xFF byte, an empty text and a very long one. Work on a list never searches the whole list for each item.
 
 **Saving**
 - The session can stop at any moment and only saved work survives. A step is about ten minutes of work; split one that grows and add a line for the rest in docs/PROGRESS.md.
