@@ -5,6 +5,8 @@ Usage: compare.py SCENARIO.json REFERENCE_URL BLOOD_URL
 
 A scenario is a list of steps:
   {"name", "method", "path", "body"?, "headers"?, "save"?: {"var": "json.path"}, "ignore"?: ["json.path"]}
+A saved path may end in "~regex": the first group is saved, percent-decoded. The token of a link
+is masked.
 "{var}" in a path, body or header is replaced by that server's own saved value, so tokens and ids
 never cross between servers. Values that differ on every run are masked by shape, not dropped: a
 missing token still shows up as a difference.
@@ -13,6 +15,7 @@ import json
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HEADERS = ("content-type", "x-frame-options", "content-security-policy", "location")
@@ -21,6 +24,8 @@ SHAPES = [
     ("<jwt>", re.compile(r"^eyJ[\w-]+\.[\w-]+\.[\w-]+$")),
 ]
 SECRET_KEYS = {"refreshToken", "apiKey", "key", "traceId"}
+# The API key at the end of a feed address, so that the rest of the address is still compared.
+FEED_KEY = re.compile(r"(/(?:api/opds|Kobo)/)[A-Za-z0-9]{8,32}$")
 
 
 def mask(value, key=None):
@@ -31,9 +36,11 @@ def mask(value, key=None):
     if isinstance(value, str):
         if key in SECRET_KEYS and value:
             return f"<{key}>"
+        value = re.sub(r"(?<=[?&]token=)[^&]+", "<token>", value)
         for name, shape in SHAPES:
             if shape.match(value):
                 return name
+        return FEED_KEY.sub(r"\1<key>", value)
     return value
 
 
@@ -84,7 +91,9 @@ def call(base, step, saved):
     except ValueError:
         body = raw.decode("utf-8", "replace")
     for name, path in step.get("save", {}).items():
-        saved[name] = lookup(body, path)
+        path, _, pattern = path.partition("~")
+        found = lookup(body, path)
+        saved[name] = urllib.parse.unquote(re.search(pattern, found)[1]) if pattern else found
     body = mask(body)
     for path in step.get("ignore", []):
         drop(body, path)

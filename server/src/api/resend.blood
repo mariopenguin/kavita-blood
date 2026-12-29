@@ -1,0 +1,34 @@
+/// Sending an invitation again, and forgetting a single sign-on identity.
+namespace kavita.api
+
+/// `POST /api/account/resend-confirmation-email`. A user who has a password gets the link of an
+/// e-mail change for the address they have, which cannot set a password.
+pub fn resend_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let (user_id, bad_id) = query_int(req, "userId")
+    if bad_id is .Some(message) { return validation([("userId", message.clone())]) }
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return refusal("no-user", "en") }
+    let locale = kavita.db.locale_of(user_id)?
+    let email = user.email.clone() ?? ""
+    if email.is_empty() { return refusal("user-migration-needed", locale) }
+    if user.email_confirmed { return refusal("user-already-confirmed", locale) }
+
+    let pending = (user.password_hash.clone() ?? "").is_empty() && user.identity_provider == 0
+    let purpose: kavita.auth.LinkPurpose = if pending { .Invite } else { .EmailChange }
+    let subject = if pending { "" } else { email.clone() }
+    let token = kavita.auth.new_link_token(purpose, user_id, user.security_stamp.clone() ?? "", subject, unix_now()) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    kavita.db.store_link_token(user_id, token)?
+    let page = if pending { "confirm-email" } else { "confirm-email-update" }
+    let email_link = registration_link(req, page, token, email, true)?
+    // The original says it sent mail to an address that cannot receive it. Nothing is sent here
+    // either way, but the client is told the same.
+    let invalid = !is_email(email)
+    ok_json(InviteAnswer { email_link, email_sent: invalid, invalid_email: invalid })
+}
+
+/// `POST /api/account/clear-oidc-link`: the caller's own.
+pub fn clear_oidc_answer(user_id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    kavita.db.clear_oidc_id(user_id)?
+    ok_empty()
+}

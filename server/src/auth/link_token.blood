@@ -1,0 +1,56 @@
+/// The token in an invitation, e-mail change or password reset link. The one in force is kept
+/// whole in `AspNetUsers.ConfirmationToken`, and only an exact copy of it is accepted, so what
+/// it says of itself can be believed: `<purpose>.<user>.<issued>.<random>.<digest>`. The digest
+/// ties it to the user's security stamp and, for an e-mail change, to the new address.
+namespace kavita.auth
+
+/// As long as Identity's default, which Kavita keeps.
+priv const LINK_SECONDS: i64 = 86_400
+
+@derive(Copy)
+pub enum LinkPurpose {
+    Invite,
+    EmailChange,
+    PasswordReset,
+}
+
+priv fn mark(purpose: LinkPurpose) -> str {
+    match purpose {
+        .Invite => "i",
+        .EmailChange => "e",
+        .PasswordReset => "p",
+    }
+}
+
+priv fn link_digest(stamp: str, subject: str) -> str {
+    // A stamp is base32, so the line break cannot move from one part to the other.
+    let hash = std.crypto.sha256("$stamp\n$subject")
+    std.enc.base32_str(hash, .Standard).replace("=", "")
+}
+
+/// A token for `user_id`, whose security stamp is `stamp`, issued at `now` (Unix seconds).
+/// `subject` is the new address of an e-mail change and empty otherwise. The caller stores it.
+pub fn new_link_token(purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    "${mark(purpose)}.$user_id.$now.${new_api_key(32)?}.${link_digest(stamp, subject)}"
+}
+
+/// The user a token names. It proves nothing until `link_token_good` has compared it with that
+/// user's stored one.
+pub fn link_token_user(token: str) -> Option<i64> {
+    let parts = token.split(".")
+    if parts.len() != 5 { return .None }
+    let id: Option<i64> = try std.num.parse_i64(parts[1])
+    id
+}
+
+/// Whether `presented` is the `stored` token and that one is for this purpose and user, at most a
+/// day old at `now`, and made under the current `stamp` and for `subject`.
+pub fn link_token_good(presented: str, stored: str, purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> bool {
+    if !std.crypto.ct_eq(presented, stored) { return false }
+    let parts = stored.split(".")
+    if parts.len() != 5 || parts[0] != mark(purpose) || link_token_user(stored) != .Some(user_id) { return false }
+    let parsed: Option<i64> = try std.num.parse_i64(parts[2])
+    let .Some(issued) = parsed else { return false }
+    let .Ok(last) = try std.i64.checked_add(issued, LINK_SECONDS) else { return false }
+    now <= last && std.crypto.ct_eq(parts[4], link_digest(stamp, subject))
+}

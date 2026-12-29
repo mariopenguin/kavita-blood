@@ -1,0 +1,279 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv fn answered(res: http.TestRes) -> str fails { std.Malformed } {
+    "${res.status} ${res.body_text()?}"
+}
+
+/// A user with the rows and the token that signing in would give.
+priv fn person_with_token(name: str, roles: Vec<str>) -> (i64, str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
+    let id = kavita.db.create_user(name, "$name@x", "hash", roles)?
+    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = ${"STAMP-$name"}, Created = '2026-01-01 00:00:00.5', CreatedUtc = '2026-01-01 00:00:00' WHERE Id = $id".exec()?
+    (id, token_for(id, name, roles)?)
+}
+
+priv fn add_library(id: i64, name: str, kind: i64, folder: str) needs { sql.Db } fails { sql.Error } {
+    let when = "2026-01-01 00:00:00"
+    let _ = sql"INSERT INTO Library (Id, Name, Type, Created, CreatedUtc, LastModified, LastModifiedUtc, LastScanned, AllowMetadataMatching, AllowScrobbling, DefaultLanguage, EnableMetadata, FolderWatchMode, IncludeInDashboard, IncludeInRecommended, IncludeInSearch, InheritWebLinksFromFirstChapter, ManageCollections, ManageReadingLists, MetadataProvider, RemovePrefixForSortName) VALUES ($id, $name, $kind, $when, $when, $when, $when, $NEVER, 1, 0, '', 1, 0, 1, 1, 1, 0, 1, 1, 3, 0)".exec()?
+    let _ = sql"INSERT INTO FolderPath (LibraryId, Path) VALUES ($id, $folder)".exec()?
+}
+
+priv const NEVER: str = "0001-01-01 00:00:00"
+
+test "the list of people is for admins, by name, without the pending ones unless asked" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin_roles: Vec<str> = ["Admin", "Login"]
+            let plain_roles: Vec<str> = ["Login", "Pleb"]
+            let (boss, admin) = person_with_token("zed", admin_roles)?
+            let (amy, plain) = person_with_token("amy", plain_roles)?
+            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 0 WHERE Id = $amy".exec()?
+            add_library(1, "Books", 2, "/books")?
+            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($boss, 1)".exec()?
+
+            assert get("/api/users", "").status == 401
+            assert get("/api/users", plain).status == 403
+            assert get("/api/users/names", plain).status == 403
+
+            let zed = "{\"id\":$boss,\"username\":\"zed\",\"email\":\"zed@x\",\"isPending\":false,\"ageRestriction\":{\"ageRating\":-1,\"includeUnknowns\":false},\"created\":\"2026-01-01T00:00:00.5\",\"createdUtc\":\"2026-01-01T00:00:00\",\"lastActive\":\"0001-01-01T00:00:00\",\"lastActiveUtc\":\"0001-01-01T00:00:00\",\"libraries\":[{\"lastScanned\":\"0001-01-01T00:00:00\",\"folderWatchMode\":1,\"includeInDashboard\":true,\"includeInRecommended\":true,\"manageCollections\":true,\"manageReadingLists\":true,\"includeInSearch\":true,\"allowScrobbling\":true,\"folders\":[\"/books\"],\"collapseSeriesRelationships\":false,\"libraryFileTypes\":null,\"excludePatterns\":null,\"allowMetadataMatching\":true,\"enableMetadata\":true,\"removePrefixForSortName\":false,\"inheritWebLinksFromFirstChapter\":false,\"defaultLanguage\":null,\"metadataProvider\":0,\"hasCoverImage\":false,\"id\":1,\"name\":\"Books\",\"type\":2}],\"roles\":[\"Admin\",\"Login\"],\"identityProvider\":0}"
+            assert answered(get("/api/users", admin))? == "200 [$zed]"
+            let all = get("/api/users?IncludePending=TRUE", admin).body_text()?
+            assert all.starts_with("[{\"id\":$amy,\"username\":\"amy\",\"email\":\"amy@x\",\"isPending\":true,")
+            assert all.contains("\"roles\":[\"Login\",\"Pleb\"]")
+            assert all.ends_with("$zed]")
+            let bad = get("/api/users?includePending=yes", admin)
+            assert bad.status == 400 && bad.body_text()?.contains("\"includePending\":[\"The value 'yes' is not valid.\"]")
+
+            assert answered(get("/api/users/names", admin))? == "200 [\"zed\",\"amy\"]"
+
+            // Text from outside: letters beyond ASCII, a byte that is no text, nothing, very much.
+            assert get("/api/users?includePending=%C3%A9", admin).status == 400
+            assert get("/api/users?includePending=%FF", admin).status != 500
+            assert get("/api/users?include%C3%A9=%FF&=", admin).status == 200
+            assert get("/api/users?includePending=", admin).status == 400
+            assert get("/api/users?includePending=${"é".repeat(1000)}", admin).status != 500
+        }
+    }
+}
+
+priv fn share(user: i64, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AppUserPreferences SET SocialPreferences = $value WHERE AppUserId = $user".exec()?
+}
+
+test "a profile is told to its owner, and to others only when shared" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin_roles: Vec<str> = ["Admin", "Login"]
+            let plain_roles: Vec<str> = ["Login"]
+            let (boss, admin) = person_with_token("boss", admin_roles)?
+            let (amy, plain) = person_with_token("amy", plain_roles)?
+
+            let own = "200 {\"id\":$amy,\"username\":\"amy\",\"created\":\"2026-01-01T00:00:00.5\",\"createdUtc\":\"2026-01-01T00:00:00\"}"
+            assert answered(get("/api/users/profile-info?userId=$amy", plain))? == own
+            assert answered(get("/api/users/profile-info?USERID=%20$amy", plain))? == own
+            let other = get("/api/users/profile-info?userId=$amy", admin)
+            assert answered(other)? == "400 " && header_of(get("/api/users/profile-info?userId=$amy", admin), "Content-Type") == "text/plain"
+            assert answered(get("/api/users/profile-info?userId=999", plain))? == "400 "
+            assert answered(get("/api/users/profile-info", plain))? == "400 "
+            assert answered(get("/api/users/profile-info?userId=", plain))? == "400 "
+            assert get("/api/users/profile-info?userId=abc", plain).status == 500
+            assert answered(get("/api/users/has-profile-shared?userId=$amy", admin))? == "200 false"
+
+            share(amy, r#"{"ShareReviews":false,"ShareProfile":true}"#)?
+            assert answered(get("/api/users/profile-info?userId=$amy", admin))? == own
+            assert answered(get("/api/users/has-profile-shared?userId=$amy", admin))? == "200 true"
+            assert answered(get("/api/users/has-profile-shared", admin))? == "200 false"
+            assert get("/api/users/has-profile-shared?userId=x", admin).status == 400
+            assert get("/api/users/has-profile-shared", "").status == 401
+
+            // Text from outside: letters beyond ASCII, a byte that is no text, nothing, very much.
+            for value in ["%C3%A9", "%FF", "1%C3%A9", "${"9".repeat(1000)}", "${"é".repeat(1000)}", "-", "%20"] {
+                assert get("/api/users/has-profile-shared?userId=$value", admin).status < 500
+                let told = get("/api/users/profile-info?userId=$value", admin).status
+                assert told == 400 || told == 500
+            }
+        }
+    }
+}
+
+test "what a user can reach is told from their own libraries and reading" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let roles: Vec<str> = ["Login"]
+            let (amy, plain) = person_with_token("amy", roles)?
+            add_library(1, "Books", 2, "/books")?
+            add_library(2, "Comics", 1, "/comics")?
+            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($amy, 2)".exec()?
+
+            assert answered(get("/api/users/has-library-access?libraryId=1", plain))? == "200 false"
+            assert answered(get("/api/users/has-library-access?libraryId=2", plain))? == "200 true"
+            assert answered(get("/api/users/has-library-access", plain))? == "200 false"
+            assert answered(get("/api/users/has-reading-progress?libraryId=2", plain))? == "200 false"
+            assert answered(get("/api/users/has-reading-progress?libraryId=9", plain))? == "400 Library does not exist"
+            let empty = get("/api/users/has-library-access?libraryId=", plain)
+            assert empty.status == 400 && empty.body_text()?.contains("\"libraryId\":[\"The value '' is invalid.\"]")
+            for value in ["%C3%A9", "%FF", "${"9".repeat(1000)}"] {
+                assert get("/api/users/has-library-access?libraryId=$value", plain).status < 500
+                assert get("/api/users/has-reading-progress?libraryId=$value", plain).status == 400
+            }
+        }
+    }
+}
+
+priv fn count(table: str, column: str, user: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM ${sql.unsafe_raw(table)} WHERE ${sql.unsafe_raw(column)} = $user".scalar<i64>()?
+}
+
+priv fn delete(path: str, token: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.delete(path).bearer(token))
+}
+
+test "deleting a user takes what is theirs and nothing of anyone else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin_roles: Vec<str> = ["Admin", "Login"]
+            let plain_roles: Vec<str> = ["Login"]
+            let (boss, admin) = person_with_token("boss", admin_roles)?
+            let (amy, plain) = person_with_token("amy", plain_roles)?
+            let (bea, _) = person_with_token("bea", plain_roles)?
+            add_library(1, "Books", 2, "/books")?
+            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($amy, 1), ($bea, 1)".exec()?
+            kavita.db.store_refresh_token(amy, "one", 1_800_000_000)?
+            let _ = sql"INSERT INTO AppUserSmartFilter (Name, Filter, AppUserId) VALUES ('mine', 'x', $amy), ('theirs', 'x', $bea)".exec()?
+
+            assert delete("/api/users/delete-user?userId=$bea", plain).status == 403
+            assert delete("/api/users/delete-user?userId=999", admin).status == 404
+            assert delete("/api/users/delete-user", admin).status == 404
+            assert delete("/api/users/delete-user?userId=abc", admin).status == 400
+            for value in ["%C3%A9", "%FF", "${"9".repeat(1000)}", "${"é".repeat(1000)}", ""] {
+                assert delete("/api/users/delete-user?userId=$value", admin).status == 400
+            }
+            // Likes are read from the database: a list that is none is left as it is.
+            let _ = sql"PRAGMA foreign_keys = OFF".exec()?
+            for likes in ["[$amy,$bea]", "[é]", "", "x".repeat(100000)] {
+                let _ = sql"INSERT INTO AppUserAnnotation (AppUserId, ChapterId, ContainsSpoiler, Created, CreatedUtc, HighlightCount, LastModified, LastModifiedUtc, LibraryId, PageNumber, SelectedSlotIndex, SeriesId, VolumeId, Likes) VALUES ($bea, 1, 0, '', '', 0, '', '', 1, 0, 0, 1, 1, $likes)".exec()?
+            }
+            let _ = sql"PRAGMA foreign_keys = ON".exec()?
+            assert answered(delete("/api/users/delete-user?userId=$boss", admin))? == "400 Could not delete the user"
+            assert count("AspNetUsers", "Id", boss)? == 1
+
+            assert answered(delete("/api/users/delete-user?userId=$amy", admin))? == "200 "
+            let owned: Vec<(str, str)> = [("AspNetUsers", "Id"), ("AspNetUserRoles", "UserId"), ("AspNetUserTokens", "UserId"), ("AppUserPreferences", "AppUserId"), ("AppUserAuthKey", "AppUserId"), ("AppUserSideNavStream", "AppUserId"), ("AppUserDashboardStream", "AppUserId"), ("AppUserReadingProfiles", "AppUserId"), ("AppUserSmartFilter", "AppUserId"), ("AppUserLibrary", "AppUsersId")]
+            for (table, column) in owned {
+                assert count(table, column, amy)? == 0
+                assert count(table, column, bea)? > 0 || table == "AspNetUserTokens"
+            }
+            assert count("Library", "Id", 1)? == 1
+            assert sql"SELECT count(*) FROM AppUserAnnotation WHERE Likes = ${"[$bea]"}".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM AppUserAnnotation WHERE Likes IN ('[é]', '')".scalar<i64>()? == 2
+            assert get("/api/users/has-library-access?libraryId=1", plain).status == 401
+
+            // A second admin may go, and so may an admin who deletes themself.
+            let (ann, second) = person_with_token("ann", admin_roles)?
+            let _ = sql"UPDATE AspNetUsers SET Created = '2026-02-01 00:00:00' WHERE Id = $ann".exec()?
+            assert answered(delete("/api/users/delete-user?userId=$ann", second))? == "200 "
+            assert count("AspNetUsers", "Id", ann)? == 0
+        }
+    }
+}
+
+/// Posts an account change and tells status and body in one line.
+priv fn change(token: str, body: str) -> str needs { http.Exchange } fails { std.Malformed } {
+    answered(post_as("/api/account/update", token, body))?
+}
+
+priv fn account_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.UserName || ' ' || COALESCE(u.Email, '') || ' ' || u.AgeRestriction || ' ' || u.AgeRestrictionIncludeUnknowns || ' roles ' || COALESCE((SELECT group_concat(RoleId) FROM (SELECT RoleId FROM AspNetUserRoles WHERE UserId = u.Id ORDER BY RoleId)), '-') || ' libraries ' || COALESCE((SELECT group_concat(LibrariesId) FROM (SELECT LibrariesId FROM AppUserLibrary WHERE AppUsersId = u.Id ORDER BY LibrariesId)), '-') || ' ' || u.SecurityStamp FROM AspNetUsers u WHERE u.Id = $user".scalar<str>()?
+}
+
+priv fn side_bar(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(group_concat(COALESCE(LibraryId, 0) || ':' || \"Order\"), '') FROM (SELECT LibraryId, \"Order\" FROM AppUserSideNavStream WHERE AppUserId = $user ORDER BY \"Order\")".scalar<str>()?
+}
+
+test "an admin changes an account, all of it or nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("update")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (boss, admin) = person_with_token("boss", ["Admin"])?
+            let (amy, amy_token) = person_with_token("amy", ["Pleb", "Login"])?
+            let _ = sql"UPDATE AspNetUsers SET Email = 'bea@x.com', NormalizedEmail = 'BEA@X.COM' WHERE Id = $boss".exec()?
+            add_library(1, "Books", 2, "/a")?
+            add_library(2, "Comics", 1, "/b")?
+            let _ = sql"DELETE FROM AppUserSideNavStream WHERE AppUserId = $amy".exec()?
+            let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", StreamType, Visible, AppUserId) VALUES ('a', 1, 4, 1, 1, $amy)".exec()?
+
+            assert change(admin, "{}")? == "400 User does not exist"
+            assert change(amy_token, "{}")?.starts_with("403")
+            assert change(admin, "")?.contains("A non-empty request body is required.")
+            assert change(admin, "{\"identityProvider\":7}")?.contains("\"IdentityProvider\":[\"The field IdentityProvider is invalid.\"]")
+            assert change(admin, "{\"ageRestriction\":{\"ageRating\":99,\"includeUnknowns\":true}}")?.contains("\"AgeRestriction.AgeRating\"")
+            assert change(admin, "{\"ageRestriction\":{}}")?.contains("missing required properties including: 'ageRating', 'includeUnknowns'.")
+
+            let age = "\"ageRestriction\":{\"ageRating\":5,\"includeUnknowns\":false}"
+            let good = "\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"Login\"],\"libraries\":[2,1,1,77],$age"
+            assert change(admin, "{$good}")? == "200 "
+            assert account_of(amy)? == "amy amy@x 5 0 roles 2,7 libraries 1,2 STAMP-amy"
+            assert side_bar(amy)? == "0:4,1:5,2:6"
+            assert change(admin, "{\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"login\"],\"libraries\":[2],$age}")? == "200 "
+            assert account_of(amy)? == "amy amy@x 5 0 roles 2,7 libraries 2 STAMP-amy"
+            assert side_bar(amy)? == "0:0,2:1"
+
+            // Each refusal leaves the account as it was.
+            let before = account_of(amy)?
+            for (body, answer) in [
+                ("\"userId\":$amy,\"username\":\"BOSS\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"AMY\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"é\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"${"é".repeat(1000)}\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"amy\",\"email\":\"BEA@x.com\",\"roles\":[],$age", "400 Email already in use"),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"é\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"${"x".repeat(100000)}\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[]", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"Login\",\"LOGIN\",\"Bookmark\"],$age", "400 [{\"code\":\"UserAlreadyInRole\",\"description\":\"User already in role 'LOGIN'.\"}]"),
+            ] {
+                assert change(admin, "{$body}")? == answer
+                assert account_of(amy)? == before
+            }
+            for value in ["é", "", "x".repeat(100000)] {
+                assert change(admin, "{\"userId\":\"$value\"}")?.starts_with("400")
+            }
+            assert raw_post("/api/account/update", "{\"username\":\"", "\"}") < 500
+
+            // The only admin stays one; an admin's own address is not touched.
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"roles\":[\"Login\"],$age}")? == "400 There was an exception when updating the user"
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"email\":\"é@x\",\"roles\":[\"Admin\",\"Login\"],\"identityProvider\":1}")? == "400 Identity Provider of the original admin account cannot be changed"
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"email\":\"é@x\",\"roles\":[\"Admin\",\"Login\"]}")? == "200 "
+            assert account_of(boss)? == "boss bea@x.com -1 1 roles 1,7 libraries 1,2 STAMP-boss"
+
+            // Making an admin keeps the token; unmaking one ends the sessions.
+            assert change(admin, "{\"userId\":$amy,\"username\":\"Amy2\",\"email\":\"é@x\",\"roles\":[\"admin\"]}")? == "200 "
+            assert account_of(amy)? == "Amy2 é@x -1 1 roles 1 libraries 1,2 STAMP-amy"
+            assert change(admin, "{\"userId\":$amy,\"username\":\"Amy2\",\"roles\":[\"Login\"],$age}")? == "200 "
+            assert !account_of(amy)?.ends_with("STAMP-amy")
+            assert account_of(amy)?.contains(" roles 2,7 libraries - ")
+            assert get("/api/account", amy_token).status == 401
+        }
+    }
+}

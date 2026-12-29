@@ -87,8 +87,9 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.11c Mantener la sesión abierta en varios dispositivos a la vez
 - [x] 4.11d Comprobar la 4.11c y avanzar `main`
 - [x] 4.8d-1 Hacer seguro lo que daba por hecho un solo hilo
-- [ ] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
+- [x] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
 - [ ] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
+- [ ] 4.11e Que recargar la web muchas veces no cierre la sesión de otros dispositivos
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`
 
@@ -96,21 +97,23 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.1 `auth-keys`, `opds-url` y `kobo-sync-url`
 - [x] 5.2 Crear y borrar
 - [x] 5.3 Renovar una y renovar todas
-- [ ] 5.4 Comparador
+- [x] 5.4 Comparador
+- [x] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
+- [x] 5.5b Buscar el mismo error en todo el código
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)
-- [ ] 6.1 Listar usuarios y nombres
-- [ ] 6.2 Perfil y consultas de acceso
-- [ ] 6.3 Borrar un usuario
-- [ ] 6.4 Editar roles y bibliotecas
+- [x] 6.1 Listar usuarios y nombres
+- [x] 6.2 Perfil y consultas de acceso
+- [x] 6.3 Borrar un usuario
+- [x] 6.4 Editar roles y bibliotecas
 - [ ] 6.5 Límite de edad
 - [ ] 6.6 Cambiar nombre y correo
 - [ ] 6.7 Cambiar contraseña
-- [ ] 6.8 Invitar y ver el enlace
-- [ ] 6.9 Confirmar invitación y cambio de correo
-- [ ] 6.10 Contraseña olvidada
-- [ ] 6.11 Reenviar confirmación y resto de rutas
+- [x] 6.8 Invitar y ver el enlace
+- [x] 6.9 Confirmar invitación y cambio de correo
+- [x] 6.10 Contraseña olvidada
+- [x] 6.11 Reenviar confirmación y resto de rutas
 - [ ] 6.12 Un usuario normal recibe un rechazo en cada ruta de administración
 - [ ] 6.13 Comparador
 - [ ] 6.14 Revisión, correcciones y `main`
@@ -119,15 +122,56 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 7.1 Leer
 - [x] 7.2 Guardar, con los límites del original
 - [x] 7.3 Comparador
-- [x] 7.4a Correcciones de la revisión: tiempos y números en texto
+- [x] 7.4a Que una petición enorme de preferencias no pare el servidor
 - [ ] 7.4 Revisión, correcciones y `main`
 
 **8. Cierre**
 - [ ] 8.1 Ida y vuelta: crear en Kavita, usar aquí y volver a abrir en Kavita
 - [ ] 8.2 Todos los comparadores de la fase seguidos
 - [ ] 8.3 Revisión del conjunto y `main`
-- [ ] 8.4 Escribir los pasos pequeños de la fase 2
+- [x] 8.4 Escribir los pasos pequeños de la fase 2
 
-## Fases 2 a 11
+## Fase 2. La web original en el navegador
+
+Detalle en [phases/phase-2/plan.md](phases/phase-2/plan.md). Empieza cuando la fase 1 esté en `main`; las tareas A, B, C y D pueden ir a la vez.
+
+**A. Servir la web**
+- [ ] 2.1 Archivos con su tipo y sus cabeceras
+- [ ] 2.2 Rutas internas de la web y dirección base
+- [ ] 2.3 Compresión y rangos
+- [ ] 2.4 Revisión de seguridad de las rutas de archivos
+
+**B. Ajustes del servidor**
+- [ ] 2.5 Leer los ajustes
+- [ ] 2.6 Guardar los ajustes, con las comprobaciones del original
+- [ ] 2.7 Ajustes de metadatos y OIDC
+- [ ] 2.8 Rutas pequeñas de ajustes y comparador
+
+**C. Temas, fuentes e idiomas**
+- [ ] 2.9 Temas
+- [ ] 2.10 Fuentes
+- [ ] 2.11 Idiomas, edades y comparador
+
+**D. Información del servidor**
+- [ ] 2.12 Versión, estado y tareas
+- [ ] 2.13 Dispositivos
+- [ ] 2.14 Correo, actividad, estadísticas de dispositivos y comparador
+
+**E. Inicio y barra lateral** (después de B)
+- [ ] 2.15 Leer el inicio y la barra lateral
+- [ ] 2.16 Ordenar, ocultar y mostrar
+- [ ] 2.17 Listas vacías y respuestas sin licencia de Kavita+
+
+**F. Tiempo real** (después de A)
+- [ ] 2.18 Negociación y conexión
+- [ ] 2.19 Envío a un usuario, a los administradores o a todos
+- [ ] 2.20 Avisos pendientes de la fase 1
+
+**G. En el navegador**
+- [ ] 2.21 Recorrer la web entera sin errores nuevos
+- [ ] 2.22 Dos pestañas que renuevan la sesión a la vez
+- [ ] 2.23 Revisión del conjunto y `main`
+
+## Fases 3 a 11
 
 Están en [PLAN.md](PLAN.md). Sus pasos pequeños se escriben aquí al empezar cada una.

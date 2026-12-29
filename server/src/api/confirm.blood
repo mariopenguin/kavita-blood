@@ -1,0 +1,157 @@
+/// The end of an invitation and of an e-mail change. Both routes are open to strangers, so
+/// nothing is written and no session is given without the link token the database holds.
+namespace kavita.api
+
+priv const CONFIRM_DTO: str = "Kavita.Models.DTOs.Account.ConfirmEmailDto"
+priv const UPDATE_DTO: str = "Kavita.Models.DTOs.Account.ConfirmEmailUpdateDto"
+
+/// What became of an invitation's confirmation.
+@derive(Copy)
+priv enum Accepted {
+    Done,
+    BadToken,
+    NameTaken,
+}
+
+/// `POST /api/account/confirm-email`. The order of the judgements is the original's: the body,
+/// the address, the name and only then the token.
+pub fn confirm_email_answer(req: http.Request, token_key: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["email", "token", "password", "username"]
+    let fields = match move read_fields(req, CONFIRM_DTO, "dto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let labels: Vec<str> = ["Email", "Token", "Password", "Username"]
+    let errors = dto_errors(labels.view_of(), fields.view_of())
+    if !errors.is_empty() { return validation(errors) }
+    let email = fields[0].clone() ?? ""
+    let token = fields[1].clone() ?? ""
+    let password = fields[2].clone() ?? ""
+    let username = fields[3].clone() ?? ""
+
+    let .Some(user) = kavita.db.user_by_lower_email(email)? else { return refusal("invalid-email-confirmation", "en") }
+    if username != email && username != user.user_name {
+        if kavita.db.name_problem(username)? is .Some(key) { return listed(key) }
+    }
+    let locale = kavita.db.locale_of(user.id)?
+    let now = unix_now()
+    // Judged before the password is hashed, so that a stranger cannot make the server work, and
+    // again in the transaction that writes, so that the token is used only once.
+    if !kavita.db.link_holds(token, .Invite, user.id, "", now)? { return refusal("invalid-email-confirmation", locale) }
+    if !is_user_name(username) { return identity_error("InvalidUserName", "Username '$username' is invalid, can only contain letters or digits.") }
+    let hash = hashed(password)?
+    let accepted = accept_invitation(user.id, token, username, hash, now)?
+    match accepted {
+        .Done => {},
+        .BadToken => return refusal("invalid-email-confirmation", locale),
+        .NameTaken => return invite_name_taken(username),
+    }
+    let .Some(made) = kavita.db.user_by_id(user.id)? else { fail failed("the confirmed user is gone") }
+    session_answer(made, .Stored, token_key)?
+}
+
+priv fn accept_invitation(user_id: i64, token: str, username: str, hash: str, now: i64) -> Accepted needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    sql.tx_write(|mut tx: sql.Tx| -> Accepted {
+        provide { sql.InTx(tx.id()) } {
+            if !kavita.db.link_holds(token, .Invite, user_id, "", now)? {
+                .BadToken
+            } else if name_of_another(username, user_id)? {
+                .NameTaken
+            } else {
+                kavita.db.finish_invitation(user_id, username, hash) catch {
+                    std.os.Errno { .. } => fail failed("no random bytes"),
+                    e => fail e,
+                }
+                .Done
+            }
+        }
+    })?
+}
+
+priv fn name_of_another(name: str, user_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    match kavita.db.user_by_name(name)? {
+        .Some(other) => other.id != user_id,
+        .None => false,
+    }
+}
+
+/// `POST /api/account/confirm-email-update`. The token holds only for the address it was made
+/// for, and the user is the one it names, so no token is compared inside SQL.
+pub fn confirm_email_update_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["email", "token"]
+    let fields = match move read_fields(req, UPDATE_DTO, "dto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let labels: Vec<str> = ["Email", "Token"]
+    let errors = dto_errors(labels.view_of(), fields.view_of())
+    if !errors.is_empty() { return validation(errors) }
+    let email = fields[0].clone() ?? ""
+    let token = fields[1].clone() ?? ""
+
+    let .Some(user_id) = kavita.auth.link_token_user(token) else { return refusal("invalid-email-confirmation", "en") }
+    if !std.crypto.ct_eq(token, kavita.db.link_token_of(user_id)?) { return refusal("invalid-email-confirmation", "en") }
+    let locale = kavita.db.locale_of(user_id)?
+    let now = unix_now()
+    let outcome = change_email(user_id, token, email, now)?
+    match outcome {
+        .Done => ok_empty(),
+        .BadToken => refusal("invalid-email-confirmation", locale),
+        .EmailShared => refusal("share-multiple-emails", locale),
+    }
+}
+
+@derive(Copy)
+priv enum Changed {
+    Done,
+    BadToken,
+    EmailShared,
+}
+
+priv fn change_email(user_id: i64, token: str, email: str, now: i64) -> Changed needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    sql.tx_write(|mut tx: sql.Tx| -> Changed {
+        provide { sql.InTx(tx.id()) } {
+            if !kavita.db.link_holds(token, .EmailChange, user_id, email, now)? {
+                .BadToken
+            } else if email_of_another(email, user_id)? {
+                .EmailShared
+            } else {
+                kavita.db.finish_email_change(user_id, email) catch {
+                    std.os.Errno { .. } => fail failed("no random bytes"),
+                    e => fail e,
+                }
+                .Done
+            }
+        }
+    })?
+}
+
+priv fn email_of_another(email: str, user_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    match kavita.db.user_by_lower_email(email)? {
+        .Some(other) => other.id != user_id,
+        .None => false,
+    }
+}
+
+/// The required fields of a DTO, and the password's length, which the original checks while
+/// binding.
+pub fn dto_errors(labels: [str], values: [Option<str>]) -> Vec<(str, str)> {
+    let errors: Vec<(str, str)> = []
+    for i in 0..std.num.min(labels.len(), values.len()) {
+        let value = values[i].clone() ?? ""
+        if is_blank(value) { errors.push((labels[i].clone(), "The ${labels[i]} field is required.")) }
+        if labels[i] == "Password" && values[i].is_some() && !kavita.db.password_fits(value) {
+            errors.push(("Password", "The field Password must be a string with a minimum length of 6 and a maximum length of 256."))
+        }
+    }
+    errors
+}
+
+/// Where a request of these routes hashes a password.
+pub fn hashed(password: str) -> str needs { std.sys.Random } fails { Failed } {
+    let hash = kavita.auth.hash_password(password) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        _ => fail failed("password hashing"),
+    }
+    hash
+}

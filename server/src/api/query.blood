@@ -1,0 +1,32 @@
+/// The query parameters of a request, read as ASP.NET binds them: names in any case, the first
+/// value of one that is repeated, and the default where there is none.
+namespace kavita.api
+
+/// A parameter's value, or the answer that refuses it.
+pub enum Param<T> {
+    Value(T),
+    Refused(http.Response),
+}
+
+priv fn refused_value(name: str, given: str) -> http.Response needs { std.sys.Random } {
+    let message = if given.trim().is_empty() { "The value '$given' is invalid." } else { "The value '$given' is not valid." }
+    validation([(name.clone(), message)])
+}
+
+/// An `int`, zero when the parameter is not there.
+pub fn int_param(req: http.Request, name: str) -> Param<i64> needs { std.sys.Random } {
+    let .Some(given) = query_value(req, name) else { return .Value(0) }
+    match int32(given.trim()) {
+        .Some(number) => .Value(number),
+        .None => .Refused(refused_value(name, given)),
+    }
+}
+
+/// A `bool`, false when the parameter is not there.
+pub fn flag_param(req: http.Request, name: str) -> Param<bool> needs { std.sys.Random } {
+    let .Some(given) = query_value(req, name) else { return .Value(false) }
+    let word = given.trim()
+    if word.eq_ignore_ascii_case("true") { return .Value(true) }
+    if word.eq_ignore_ascii_case("false") { return .Value(false) }
+    .Refused(refused_value(name, given))
+}

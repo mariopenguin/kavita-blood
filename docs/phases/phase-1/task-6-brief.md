@@ -18,3 +18,4 @@ Requirements: "Task 6" and "Global Constraints" in plan.md, and steps 6.1 to 6.1
 - E-mail is never sent; the answer carries the link where the original does that without a mail server. Never log the link.
 - Every admin route refuses an ordinary user and a read-only admin exactly as the original does.
 - Two admins changing the same user at once: one consistent result, no lost rows.
+- First, on its own commit (agent A): the test "the fifth wrong password locks the account for ten minutes" in api/login_tests.blood allows 2 s for the password check and fails on a busy machine. Read the clock before and after the request and assert that the lock ends between before + 600 s and after + 600 s; do not just widen the margin.

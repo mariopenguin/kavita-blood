@@ -1,0 +1,192 @@
+/// The routes of `UsersController` about people: the list, what one may see of another, and
+/// deleting an account.
+namespace kavita.api
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Member {
+    id: i64,
+    username: str,
+    email: Option<str>,
+    is_pending: bool,
+    age_restriction: AgeRestriction,
+    created: str,
+    created_utc: str,
+    last_active: str,
+    last_active_utc: str,
+    libraries: Vec<MemberLibrary>,
+    roles: Vec<str>,
+    identity_provider: i64,
+}
+
+/// A library inside a member. The original fills five of these and sends the defaults of its
+/// class for the rest.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct MemberLibrary {
+    last_scanned: str,
+    folder_watch_mode: i64,
+    include_in_dashboard: bool,
+    include_in_recommended: bool,
+    manage_collections: bool,
+    manage_reading_lists: bool,
+    include_in_search: bool,
+    allow_scrobbling: bool,
+    folders: Vec<str>,
+    collapse_series_relationships: bool,
+    library_file_types: Option<Vec<i64>>,
+    exclude_patterns: Option<Vec<str>>,
+    allow_metadata_matching: bool,
+    enable_metadata: bool,
+    remove_prefix_for_sort_name: bool,
+    inherit_web_links_from_first_chapter: bool,
+    default_language: Option<str>,
+    metadata_provider: i64,
+    has_cover_image: bool,
+    id: i64,
+    name: Option<str>,
+    @std.Json(rename: "type") library_type: i64,
+}
+
+/// `GET /api/users`.
+pub fn users_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let with_pending = match move flag_param(req, "includePending") {
+        .Value(flag) => flag,
+        .Refused(response) => return response,
+    }
+    let listed: Vec<Member> = []
+    for row in kavita.db.members(with_pending)? {
+        listed.push(Member {
+            id: row.id,
+            username: row.user_name.clone(),
+            email: row.email.clone(),
+            is_pending: !row.email_confirmed,
+            age_restriction: AgeRestriction { age_rating: row.age_restriction, include_unknowns: row.age_restriction_include_unknowns },
+            created: kavita.db.iso(row.created),
+            created_utc: kavita.db.iso(row.created_utc),
+            last_active: kavita.db.iso(row.last_active),
+            last_active_utc: kavita.db.iso(row.last_active_utc),
+            libraries: member_libraries(row.id)?,
+            roles: kavita.db.roles_as_given(row.id)?,
+            identity_provider: row.identity_provider,
+        })
+    }
+    ok_json(listed)
+}
+
+priv fn member_libraries(user_id: i64) -> Vec<MemberLibrary> needs { sql.Db } fails { sql.Error } {
+    let libraries: Vec<MemberLibrary> = []
+    for row in kavita.db.libraries_of(user_id)? {
+        libraries.push(MemberLibrary {
+            last_scanned: kavita.db.iso(row.last_scanned),
+            folder_watch_mode: 1,
+            include_in_dashboard: true,
+            include_in_recommended: true,
+            manage_collections: true,
+            manage_reading_lists: true,
+            include_in_search: true,
+            allow_scrobbling: true,
+            folders: kavita.db.folders_of(row.id)?,
+            collapse_series_relationships: false,
+            library_file_types: .None,
+            exclude_patterns: .None,
+            allow_metadata_matching: true,
+            enable_metadata: true,
+            remove_prefix_for_sort_name: false,
+            inherit_web_links_from_first_chapter: false,
+            default_language: .None,
+            metadata_provider: 0,
+            has_cover_image: false,
+            id: row.id,
+            name: row.name.clone(),
+            library_type: row.library_type,
+        })
+    }
+    libraries
+}
+
+/// `GET /api/users/names`.
+pub fn user_names_answer() -> http.Response needs { sql.Db } fails { sql.Error } {
+    ok_json(kavita.db.user_names()?)
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct MemberInfo {
+    id: i64,
+    username: str,
+    created: str,
+    created_utc: str,
+}
+
+/// `GET /api/users/profile-info`. Only one's own profile and a shared one are told, to admins
+/// too; the refusal is an empty `400`.
+pub fn profile_info_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    let given = query_value(req, "userId") ?? ""
+    if given.is_empty() { return profile_refused() }
+    // The original parses the text itself before binding it, and answers `500` to what is no number.
+    let .Some(id) = int32(given.trim()) else { fail failed("userId is not a number") }
+    if id != caller_id {
+        let open = shares(id)?
+        if !open { return profile_refused() }
+    }
+    let .Some(user) = kavita.db.user_by_id(id)? else { return bad_request() }
+    ok_json(MemberInfo {
+        id: user.id,
+        username: user.user_name.clone(),
+        created: kavita.db.iso(user.created),
+        created_utc: kavita.db.iso(user.created_utc),
+    })
+}
+
+/// `GET /api/users/has-profile-shared`.
+pub fn has_profile_shared_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    match move int_param(req, "userId") {
+        .Value(id) => ok_json(shares(id)?),
+        .Refused(response) => response,
+    }
+}
+
+/// `GET /api/users/has-reading-progress`.
+pub fn has_reading_progress_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let id = match move int_param(req, "libraryId") {
+        .Value(id) => id,
+        .Refused(response) => return response,
+    }
+    let .Some(kind) = kavita.db.library_type(id)? else { return text(400, translate("library-doesnt-exist", kavita.db.locale_of(caller_id)?)) }
+    ok_json(kavita.db.has_progress(caller_id, kind)?)
+}
+
+/// `GET /api/users/has-library-access`.
+pub fn has_library_access_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    match move int_param(req, "libraryId") {
+        .Value(id) => ok_json(kavita.db.has_library(caller_id, id)?),
+        .Refused(response) => response,
+    }
+}
+
+priv fn shares(user_id: i64) -> bool needs { sql.Db } fails { sql.Error, Failed } {
+    let open = try { kavita.db.shares_profile(user_id)? } catch {
+        std.json.Bad { .. } => fail failed("damaged social preferences"),
+        e => fail e,
+    }
+    open
+}
+
+priv fn profile_refused() -> http.Response {
+    http.Response.empty(400).with_content_type("text/plain")
+}
+
+/// `DELETE /api/users/delete-user`. Unlike the original, the first admin and the last one
+/// cannot be deleted; the refusal is the original's for a deletion that fails.
+pub fn delete_user_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id = match move int_param(req, "userId") {
+        .Value(id) => id,
+        .Refused(response) => return response,
+    }
+    match kavita.db.delete_user(id)? {
+        .Deleted => ok_empty(),
+        .Missing => not_found(),
+        .Protected => text(400, translate("generic-user-delete", kavita.db.locale_of(caller_id)?)),
+    }
+}

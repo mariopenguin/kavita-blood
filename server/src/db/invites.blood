@@ -1,0 +1,147 @@
+/// What invitations and the links of a user read and write.
+namespace kavita.db
+
+/// Lower case as .NET's invariant culture does it: one character for one, and no letter outside
+/// ASCII becomes an ASCII one.
+pub fn lowered(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        let low = std.text.lower_char(c)
+        std.text.push_char(mut out, if c >= 128 && low < 128 { c } else { low })
+    }
+    out
+}
+
+/// The oldest user with this e-mail, as the original's invitations look for one: its
+/// `Email.ToLower()` is SQLite's `lower`, which changes ASCII letters only, and what was sent is
+/// lowered in full.
+pub fn user_by_lower_email(email: str) -> Option<UserRow> needs { sql.Db } fails { sql.Error } {
+    let wanted = lowered(email)
+    sql"${sql.unsafe_raw(SELECT_USER)} WHERE lower(Email) = $wanted ORDER BY Id LIMIT 1".query_opt<UserRow>()?
+}
+
+pub fn locale_of(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT Locale FROM AppUserPreferences WHERE AppUserId = $user_id".scalar_opt<str>()? ?? "en"
+}
+
+/// Who to invite. The roles are the ones to hold; libraries count only for one who is no admin.
+pub struct Invitation {
+    pub email: str
+    pub roles: Vec<str>
+    pub libraries: Vec<i64>
+    pub age_restriction: i64
+    pub include_unknowns: bool
+}
+
+pub enum Invited {
+    Made { id: i64, token: str }
+    EmailUsed(UserRow)
+    NameTaken
+}
+
+/// Writes a user who has no password yet, with the link token of the invitation. Whether the
+/// e-mail and the name are free is judged in the same transaction.
+pub fn create_invited(invitation: Invitation, now: std.time.Timestamp) -> Invited needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.tx_write(|mut tx: sql.Tx| -> Invited {
+        provide { sql.InTx(tx.id()) } {
+            if user_by_lower_email(invitation.email)? is .Some(user) {
+                .EmailUsed(move user)
+            } else if user_by_name(invitation.email)? is .Some(_) {
+                .NameTaken
+            } else {
+                insert_invited(invitation, now)?
+            }
+        }
+    })?
+}
+
+priv fn insert_invited(invitation: Invitation, now: std.time.Timestamp) -> Invited needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let id = create_user(invitation.email, invitation.email, "", invitation.roles)?
+    let stamp_of_security = sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $id".scalar<str>()?
+    let token = kavita.auth.new_link_token(.Invite, id, stamp_of_security, "", now.ns / 1_000_000_000)?
+    let age = invitation.age_restriction
+    let unknowns = invitation.include_unknowns
+    // As many saves as the original makes: one to create, one per role, one for the rest.
+    let version = 2 + 2 * invitation.roles.len().to_i64()
+    let _ = sql"UPDATE AspNetUsers SET PasswordHash = NULL, EmailConfirmed = 0, AgeRestriction = $age, AgeRestrictionIncludeUnknowns = $unknowns, ConfirmationToken = $token, RowVersion = $version WHERE Id = $id".exec()?
+    grant_libraries(id, invitation)?
+    .Made { id, token }
+}
+
+@derive(sql.Row)
+priv struct LibraryName {
+    id: i64,
+    name: str,
+}
+
+/// Access to the libraries, each with its entry at the end of the side bar.
+priv fn grant_libraries(user_id: i64, invitation: Invitation) needs { sql.Db } fails { sql.Error } {
+    let all = invitation.roles.contains("Admin")
+    let asked = Set.new<i64>()
+    for id in invitation.libraries { let _ = asked.insert(id) }
+    for library in sql"SELECT Id AS id, COALESCE(Name, '') AS name FROM Library ORDER BY Id".query_as<LibraryName>()? {
+        if !all && !asked.contains(library.id) { continue }
+        let library_id = library.id
+        let name = library.name.clone()
+        let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($user_id, $library_id)".exec()?
+        // Stream type 4 is a library.
+        let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", LibraryId, StreamType, Visible, AppUserId) SELECT $name, 0, COALESCE(MAX(\"Order\"), 0) + 1, $library_id, 4, 1, $user_id FROM AppUserSideNavStream WHERE AppUserId = $user_id".exec()?
+    }
+}
+
+/// The `ConfirmationToken` of a user, empty when there is none.
+pub fn link_token_of(user_id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(ConfirmationToken, '') FROM AspNetUsers WHERE Id = $user_id".scalar_opt<str>()? ?? ""
+}
+
+/// Whether `presented` is the user's stored link token and holds for `purpose` and `subject` at
+/// `now` (Unix seconds).
+pub fn link_holds(presented: str, purpose: kavita.auth.LinkPurpose, user_id: i64, subject: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(user) = user_by_id(user_id)? else { return false }
+    let stored = link_token_of(user_id)?
+    kavita.auth.link_token_good(presented, stored, purpose, user_id, user.security_stamp.clone() ?? "", subject, now)
+}
+
+/// Gives the invited user the name and password, and uses up the link: the new stamp voids it.
+/// The row's version grows by as much as the original's saves make it grow.
+pub fn finish_invitation(user_id: i64, name: str, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let wanted = normalized(name)
+    let _ = sql"UPDATE AspNetUsers SET UserName = $name, NormalizedUserName = $wanted, EmailConfirmed = 1, ConfirmationToken = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 8 WHERE Id = $user_id".exec()?
+    set_password(user_id, hash, true)?
+}
+
+/// Puts the new address on the user and uses up the link.
+pub fn finish_email_change(user_id: i64, email: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let wanted = normalized(email)
+    let _ = sql"UPDATE AspNetUsers SET Email = $email, NormalizedEmail = $wanted, EmailConfirmed = 1, ConfirmationToken = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 7 WHERE Id = $user_id".exec()?
+    renew_security_stamp(user_id)?
+}
+
+/// Keeps `token` as the user's one link.
+pub fn store_link_token(user_id: i64, token: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET ConfirmationToken = $token, RowVersion = min(RowVersion, 9223372036854775000) + 2 WHERE Id = $user_id".exec()?
+}
+
+pub fn finish_password_reset(user_id: i64, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let _ = sql"UPDATE AspNetUsers SET RowVersion = min(RowVersion, 9223372036854775000) + 4 WHERE Id = $user_id".exec()?
+    set_password(user_id, hash, true)?
+}
+
+/// The part of the `OidcConfiguration` setting that says whether it manages its users.
+@derive(std.Json)
+priv struct OidcUsers {
+    @std.Json(rename: "Authority") authority: Option<str> = .None,
+    @std.Json(rename: "SyncUserSettings") sync_user_settings: bool = false,
+}
+
+pub fn oidc_manages_users() -> bool needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let stored = sql"SELECT Value FROM ServerSetting WHERE Key = 40".scalar_opt<str>()?
+    let .Some(value) = stored else { return false }
+    if value.trim() == "null" { return false }
+    let oidc: OidcUsers = std.json.decode(value)?
+    oidc.sync_user_settings && !(oidc.authority ?? "").is_empty()
+}
+
+pub fn clear_oidc_id(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET OidcId = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 1 WHERE Id = $user_id AND OidcId IS NOT NULL".exec()?
+}

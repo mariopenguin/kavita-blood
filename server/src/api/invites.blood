@@ -1,0 +1,171 @@
+/// Inviting a user and the link that sets the account up. No e-mail is ever sent: the answer
+/// carries the link, as the original's does on a server without a mail server.
+namespace kavita.api
+
+priv const ADMIN: str = "Admin"
+priv const PLEB: str = "Pleb"
+priv const READ_ONLY: str = "Read Only"
+priv const VALID_ROLES: [str; 9] = ["Admin", "Pleb", "Download", "Change Password", "Bookmark", "Change Restriction", "Login", "Read Only", "Promote"]
+priv const LOWEST_AGE: i64 = -1
+priv const HIGHEST_AGE: i64 = 14
+
+/// `InviteUserResponse`.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct InviteAnswer {
+    email_link: str,
+    email_sent: bool,
+    invalid_email: bool,
+}
+
+/// `POST /api/account/invite`. The order of the judgements is the original's: the body, the
+/// e-mail already in use, the name, and only then what is missing.
+pub fn invite_answer(req: http.Request, admin_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let body = match move read_invite(req) {
+        .Body(found) => found,
+        .Refused(response) => return response,
+    }
+    let email = trimmed(body.email.clone() ?? "")
+    let errors: Vec<(str, str)> = []
+    if email.is_empty() { errors.push(("Email", "The Email field is required.")) }
+    if body.age is .Some(age) {
+        if age.0 < LOWEST_AGE || age.0 > HIGHEST_AGE { errors.push(("AgeRestriction.AgeRating", "The field AgeRating is invalid.")) }
+    }
+    if !errors.is_empty() { return validation(errors) }
+
+    let locale = kavita.db.locale_of(admin_id)?
+    if kavita.db.user_by_lower_email(email)? is .Some(user) { return email_used(user, locale) }
+    if !is_user_name(email) { return identity_error("InvalidUserName", "Username '$email' is invalid, can only contain letters or digits.") }
+    if kavita.db.user_by_name(email)? is .Some(_) { return invite_name_taken(email) }
+    let .Some(asked) = body.roles.clone() else { return invite_failed(locale) }
+    let .Some(age) = body.age else { return invite_failed(locale) }
+
+    let roles = invited_roles(move asked)
+    let admin = roles.contains(ADMIN)
+    let invitation = kavita.db.Invitation {
+        email: email.clone(),
+        roles,
+        libraries: body.libraries.clone(),
+        age_restriction: if admin { -1 } else { age.0 },
+        include_unknowns: admin || age.1,
+    }
+    let made = kavita.db.create_invited(invitation, std.sys.Clock.wall()) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        e => fail e,
+    }
+    match made {
+        .Made { token, .. } => {
+            let email_link = registration_link(req, "confirm-email", token, email, true)?
+            ok_json(InviteAnswer { email_link, email_sent: false, invalid_email: true })
+        },
+        .EmailUsed(user) => email_used(user, locale),
+        .NameTaken => invite_name_taken(email),
+    }
+}
+
+/// An admin loses `Read Only` (one of them, as the original's `Remove` does) and anyone else
+/// gains `Pleb`. Names that are no role are passed over.
+priv fn invited_roles(move asked: Vec<str>) -> Vec<str> {
+    if asked.contains(ADMIN) {
+        let removed = false
+        asked.retain { role =>
+            let drop = !removed && role == READ_ONLY
+            if drop { removed = true }
+            !drop
+        }
+    } else {
+        asked.push(PLEB.clone())
+    }
+    let roles: Vec<str> = []
+    for role in asked {
+        let known = loop (i: u64 = 0) {
+            if i >= 9 { break false }
+            if VALID_ROLES[i] == role { break true }
+            continue(i + 1)
+        }
+        if known && !roles.contains(role) { roles.push(role.clone()) }
+    }
+    roles
+}
+
+priv fn is_user_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !letter && !is_name_punctuation(b) { return false }
+    }
+    true
+}
+
+priv fn identity_error(code: str, description: str) -> http.Response {
+    let errors: Vec<IdentityError> = [IdentityError { code: code.clone(), description: description.clone() }]
+    json(400, errors)
+}
+
+priv fn invite_name_taken(name: str) -> http.Response {
+    identity_error("DuplicateUserName", "Username '$name' is already taken.")
+}
+
+priv fn email_used(user: kavita.db.UserRow, locale: str) -> http.Response {
+    if !user.email_confirmed { return refusal("user-already-invited", locale) }
+    let names: Vec<str> = [user.user_name.clone()]
+    text(400, translate_with("user-already-registered", locale, names.view_of()))
+}
+
+priv fn invite_failed(locale: str) -> http.Response {
+    refusal("generic-invite-user", locale)
+}
+
+priv fn refusal(key: str, locale: str) -> http.Response {
+    text(400, translate(key, locale))
+}
+
+/// `GET /api/account/invite-url`.
+pub fn invite_url_answer(req: http.Request, admin_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let (user_id, bad_id) = query_int(req, "userId")
+    let (with_base, bad_flag) = query_bool(req, "withBaseUrl")
+    let errors: Vec<(str, str)> = []
+    if bad_id is .Some(message) { errors.push(("userId", message.clone())) }
+    if bad_flag is .Some(message) { errors.push(("withBaseUrl", message.clone())) }
+    if !errors.is_empty() { return validation(errors) }
+    let .Some(user) = kavita.db.user_by_id(user_id)? else { return unauthorized_problem() }
+    if user.email_confirmed { return refusal("user-already-confirmed", kavita.db.locale_of(admin_id)?) }
+    let token = kavita.db.link_token_of(user_id)?
+    if token.is_empty() { return refusal("manual-setup-fail", kavita.db.locale_of(admin_id)?) }
+    text(200, registration_link(req, "confirm-email", token, user.email.clone() ?? "", with_base)?)
+}
+
+/// The first parameter of a name, in any casing.
+priv fn query_value(req: http.Request, name: str) -> Option<str> {
+    let query: str = std.bytes.to_str(req.query()) ?? ""
+    for pair in http.Form.parse(query) {
+        if pair.0.eq_ignore_ascii_case(name) { return .Some(pair.1.clone()) }
+    }
+    .None
+}
+
+/// An `int` of the query, 0 when it names none, and what binding says about anything else.
+priv fn query_int(req: http.Request, name: str) -> (i64, Option<str>) {
+    let .Some(value) = query_value(req, name) else { return (0, .None) }
+    if int32_of(value) is .Some(number) { return (number, .None) }
+    (0, .Some(unbound(value)))
+}
+
+priv fn query_bool(req: http.Request, name: str) -> (bool, Option<str>) {
+    let .Some(value) = query_value(req, name) else { return (false, .None) }
+    let word = trimmed(value)
+    if word.eq_ignore_ascii_case("true") { return (true, .None) }
+    if word.eq_ignore_ascii_case("false") { return (false, .None) }
+    (false, .Some(unbound(value)))
+}
+
+priv fn unbound(value: str) -> str {
+    let reason = if trimmed(value).is_empty() { "is invalid" } else { "is not valid" }
+    "The value '$value' $reason."
+}
+
+/// A controller's `Unauthorized()`, which unlike the access check's has a body.
+priv fn unauthorized_problem() -> http.Response needs { std.sys.Random } {
+    let body = "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.2\",\"title\":\"Unauthorized\",\"status\":401,\"traceId\":\"${trace_id()}\"}"
+    problem(401, move body)
+}

@@ -1,0 +1,51 @@
+namespace kavita.auth
+
+priv const LINK_AT: i64 = 1_800_000_000
+
+priv fn made(purpose: LinkPurpose, subject: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    new_link_token(purpose, 7, "STAMP", subject, LINK_AT)?
+}
+
+priv fn good(token: str, purpose: LinkPurpose, user_id: i64, stamp: str, subject: str, now: i64) -> bool {
+    link_token_good(token, token, purpose, user_id, stamp, subject, now)
+}
+
+test "a link token holds for its purpose, user, stamp and subject" {
+    provide { std.sys.Random.Live } {
+        let token = made(.Invite, "")?
+        assert good(token, .Invite, 7, "STAMP", "", LINK_AT)
+        assert !good(token, .EmailChange, 7, "STAMP", "", LINK_AT)
+        assert !good(token, .PasswordReset, 7, "STAMP", "", LINK_AT)
+        assert !good(token, .Invite, 8, "STAMP", "", LINK_AT)
+        assert !good(token, .Invite, 7, "OTHER", "", LINK_AT)
+        let change = made(.EmailChange, "new@example.org")?
+        assert good(change, .EmailChange, 7, "STAMP", "new@example.org", LINK_AT)
+        assert !good(change, .EmailChange, 7, "STAMP", "thief@example.org", LINK_AT)
+        assert link_token_user(token) == .Some(7)
+    }
+}
+
+test "a link token lasts a day" {
+    provide { std.sys.Random.Live } {
+        let token = made(.PasswordReset, "")?
+        assert good(token, .PasswordReset, 7, "STAMP", "", LINK_AT + 86_400)
+        assert !good(token, .PasswordReset, 7, "STAMP", "", LINK_AT + 86_401)
+    }
+}
+
+test "only the stored token is accepted, and it is made of characters a link keeps" {
+    provide { std.sys.Random.Live } {
+        let token = made(.Invite, "")?
+        let other = made(.Invite, "")?
+        assert token != other
+        assert !link_token_good(other, token, .Invite, 7, "STAMP", "", LINK_AT)
+        assert !link_token_good("", "", .Invite, 7, "STAMP", "", LINK_AT)
+        for i in 0..token.len() {
+            assert "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.".contains(token[i..i + 1])
+        }
+        for junk in ["", "i", "i.7", "i.x.1.a.b", "i.7.99999999999999999999.a.b", "i.7.-9223372036854775808.a.b", "é.é.é.é.é", "CfDJ8abc+/="] {
+            assert !link_token_good(junk, junk, .Invite, 7, "STAMP", "", LINK_AT)
+        }
+        assert link_token_user("junk") == .None
+    }
+}

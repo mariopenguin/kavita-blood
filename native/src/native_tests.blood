@@ -54,3 +54,24 @@ test "locked, damaged and out-of-range PDFs fail without trapping" {
         assert (try pdf_render(pdf, 2, 1.0)) is .Err(.BadPage)
     }
 }
+
+/// A one-page PDF whose page is `width` points wide and 10 high.
+fn page_of_width(width: str) -> Vec<u8> {
+    std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 $width 10]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n")
+}
+
+test "a scale or a page size that is no usable number renders something or fails, without trapping" {
+    provide { std.sys.SystemFs, PdfLib } {
+        let pdf = data("two-pages.pdf")?
+        let zero: f64 = 0.0
+        for scale in [zero / zero, 1.0 / zero, -1.0 / zero, zero, -1.0, 1.0e300] {
+            let drawn = try pdf_render(pdf, 0, scale)
+            if drawn is .Ok(raster) { assert raster.width <= 8192 && raster.height <= 8192 }
+        }
+        // Wider than any float holds, and merely enormous.
+        for width in ["4".repeat(400), "1".repeat(38), "é", "-5"] {
+            let drawn = try pdf_render(page_of_width(width), 0, 1.0)
+            if drawn is .Ok(raster) { assert raster.width <= 8192 && raster.height <= 8192 }
+        }
+    }
+}

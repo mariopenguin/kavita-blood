@@ -38,6 +38,22 @@ pub enum Action {
     RotateAllKeys,
     GetPreferences,
     UpdatePreferences,
+    Users,
+    UserNames,
+    ProfileInfo,
+    HasProfileShared,
+    HasReadingProgress,
+    HasLibraryAccess,
+    DeleteUser,
+    UpdateAccount,
+    Invite,
+    InviteUrl,
+    ConfirmEmail,
+    ConfirmEmailUpdate,
+    ForgotPassword,
+    ConfirmPasswordReset,
+    ResendConfirmation,
+    ClearOidcLink,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -88,6 +104,22 @@ pub fn route_table() -> Vec<Route> {
         route(.Post, "/api/account/rotate-all-keys", .SignedIn, .RotateAllKeys),
         route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
         route(.Post, "/api/users/update-preferences", .NotReadOnly, .UpdatePreferences),
+        route(.Get, "/api/users", .Admin, .Users),
+        route(.Get, "/api/users/names", .Admin, .UserNames),
+        route(.Get, "/api/users/profile-info", .SignedIn, .ProfileInfo),
+        route(.Get, "/api/users/has-profile-shared", .SignedIn, .HasProfileShared),
+        route(.Get, "/api/users/has-reading-progress", .SignedIn, .HasReadingProgress),
+        route(.Get, "/api/users/has-library-access", .SignedIn, .HasLibraryAccess),
+        route(.Delete, "/api/users/delete-user", .Admin, .DeleteUser),
+        route(.Post, "/api/account/update", .AdminNotReadOnly, .UpdateAccount),
+        route(.Post, "/api/account/invite", .Admin, .Invite),
+        route(.Get, "/api/account/invite-url", .Admin, .InviteUrl),
+        route(.Post, "/api/account/confirm-email", .Anyone, .ConfirmEmail),
+        route(.Post, "/api/account/confirm-email-update", .Anyone, .ConfirmEmailUpdate),
+        route(.Post, "/api/account/forgot-password", .Anyone, .ForgotPassword),
+        route(.Post, "/api/account/confirm-password-reset", .Anyone, .ConfirmPasswordReset),
+        route(.Post, "/api/account/resend-confirmation-email", .AdminNotReadOnly, .ResendConfirmation),
+        route(.Post, "/api/account/clear-oidc-link", .SignedIn, .ClearOidcLink),
     ]
 }
 
@@ -101,7 +133,11 @@ pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteC
             }
         }
         let pattern = canonical_pattern(table[i].segments.view_of())
-        b.add(table[i].method, pattern, i.to_u32())?
+        match table[i].action {
+            // These hash a password, which is slow: a thread of their own answers them.
+            .Register | .Login | .ConfirmEmail | .ConfirmPasswordReset => b.add_with_plan(table[i].method, pattern, i.to_u32(), http.BodyPlan.Worker {})?,
+            _ => b.add(table[i].method, pattern, i.to_u32())?,
+        }
     }
 }
 
@@ -201,6 +237,22 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .RotateAllKeys => rotate_all_keys_answer(caller_id(caller)?)?,
             .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
             .UpdatePreferences => update_preferences_answer(req, caller_id(caller)?)?,
+            .Users => users_answer(req)?,
+            .UserNames => user_names_answer()?,
+            .ProfileInfo => profile_info_answer(req, caller_id(caller)?)?,
+            .HasProfileShared => has_profile_shared_answer(req)?,
+            .HasReadingProgress => has_reading_progress_answer(req, caller_id(caller)?)?,
+            .HasLibraryAccess => has_library_access_answer(req, caller_id(caller)?)?,
+            .DeleteUser => delete_user_answer(req, caller_id(caller)?)?,
+            .UpdateAccount => update_account_answer(req, caller_id(caller)?)?,
+            .Invite => invite_answer(req, caller_id(caller)?)?,
+            .InviteUrl => invite_url_answer(req, caller_id(caller)?)?,
+            .ConfirmEmail => confirm_email_answer(req, token_key)?,
+            .ConfirmEmailUpdate => confirm_email_update_answer(req)?,
+            .ForgotPassword => forgot_password_answer(req)?,
+            .ConfirmPasswordReset => confirm_password_reset_answer(req)?,
+            .ResendConfirmation => resend_answer(req)?,
+            .ClearOidcLink => clear_oidc_answer(caller_id(caller)?)?,
         }
     } catch {
         Failed { what } => {
