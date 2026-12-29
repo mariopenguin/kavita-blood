@@ -88,7 +88,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.11d Comprobar la 4.11c y avanzar `main`
 - [x] 4.8d-1 Hacer seguro lo que daba por hecho un solo hilo
 - [x] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
-- [ ] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
+- [x] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
 - [ ] 4.11e Que recargar la web muchas veces no cierre la sesión de otros dispositivos
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`

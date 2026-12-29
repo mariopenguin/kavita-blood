@@ -276,3 +276,25 @@ test "of two first sign-ins at once on an old hash, the one that is overtaken si
         }
     }
 }
+
+/// A budget the size of the answer's: a copy at every comma goes far past it.
+@budget(max_heap_allocs: 8)
+priv fn last_entry_within_budget(list: str) -> str {
+    last_entry(list)
+}
+
+test "the last forwarded address is found in one pass over the longest header" {
+    // The server takes no more than 8 KiB of request head.
+    let commas = ","
+    for _ in 0..13 { commas.push(commas.clone()) }
+    assert commas.len() == 8192
+    assert last_entry_within_budget("$commas 203.0.113.7 ") == "203.0.113.7"
+    assert last_entry_within_budget(commas) == ""
+    assert last_entry_within_budget("") == ""
+    assert last_entry_within_budget("é, é") == "é"
+    // What the byte 0xFF, which is no text, arrives as.
+    assert last_entry_within_budget("x,\u{fffd}") == "\u{fffd}"
+    let long = "é"
+    for _ in 0..12 { long.push(long.clone()) }
+    assert last_entry_within_budget(long) == long
+}
