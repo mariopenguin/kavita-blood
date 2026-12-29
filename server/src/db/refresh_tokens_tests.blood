@@ -106,7 +106,7 @@ test "each session of a user has its own entry, and a use replaces only that one
     }
 }
 
-test "the twenty-first session drops the oldest, and a write drops the expired" {
+test "the hundred and first session drops the oldest, and a write drops the expired" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("refresh")?
         let dir = t.path().clone()
@@ -115,14 +115,14 @@ test "the twenty-first session drops the oldest, and a write drops the expired" 
         provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}) } {
             let roles: Vec<str> = ["Login"]
             let kim = create_user("Kim", "kim@x", "h", roles)?
-            for i in 0..21 {
+            for i in 0..101 {
                 store_refresh_token(kim, "token$i", ISSUED + i.to_i64())?
             }
-            assert stored_value(kim)?.split(";").len() == 20
-            assert !used(kim, "token0", "x", ISSUED + 30)?
-            assert used(kim, "token1", "new1", ISSUED + 30)?
-            assert used(kim, "token20", "new20", ISSUED + 30)?
-            assert stored_value(kim)?.split(";").len() == 20
+            assert stored_value(kim)?.split(";").len() == 100
+            assert !used(kim, "token0", "x", ISSUED + 130)?
+            assert used(kim, "token1", "new1", ISSUED + 130)?
+            assert used(kim, "token100", "new100", ISSUED + 130)?
+            assert stored_value(kim)?.split(";").len() == 100
 
             put_value(kim, "${entry("old", ISSUED - THIRTY_DAYS - 1)};${entry("edge", ISSUED - THIRTY_DAYS)}")?
             store_refresh_token(kim, "fresh", ISSUED)?

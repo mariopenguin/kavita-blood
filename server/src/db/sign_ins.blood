@@ -77,21 +77,6 @@ pub fn settle_attempt(user_id: i64, checked: str, matched: bool) -> Attempt need
     })?
 }
 
-/// Signs the user's tokens out, as the original does at every attempt on a locked account.
-pub fn renew_security_stamp(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
-    let security = kavita.auth.new_stamp()?
-    let concurrency = new_guid()?
-    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?
-}
-
-/// Puts `hash` in place of the hash a password was just checked against, unless it has changed
-/// since. The security stamp changes with it, as it does in the original.
-pub fn replace_password_hash(user_id: i64, checked: str, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
-    let security = kavita.auth.new_stamp()?
-    let concurrency = new_guid()?
-    let _ = sql"UPDATE AspNetUsers SET PasswordHash = $hash, SecurityStamp = $security, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id AND PasswordHash = $checked".exec()?
-}
-
 priv fn note_sign_in(user_id: i64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let concurrency = new_guid()?
     let _ = sql"UPDATE AspNetUsers SET AccessFailedCount = 0, ConcurrencyStamp = $concurrency, RowVersion = min(RowVersion, 9223372036854775806) + 1 WHERE Id = $user_id".exec()?

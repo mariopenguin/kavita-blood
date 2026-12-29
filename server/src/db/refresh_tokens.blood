@@ -5,7 +5,8 @@ namespace kavita.db
 priv const PROVIDER: str = "RefreshTokenProvider"
 priv const NAME: str = "RefreshToken"
 priv const SEPARATOR: str = ";"
-priv const MAX_SESSIONS: u64 = 20
+// Programs that sign in with an API key open a session at every start and fill this quickly.
+priv const MAX_SESSIONS: u64 = 100
 
 /// Adds a session with `token`, issued at `now` (Unix seconds).
 pub fn store_refresh_token(user_id: i64, token: str, now: i64) needs { sql.Db } fails { sql.Error } {
@@ -56,4 +57,11 @@ priv fn keep_entries(user_id: i64, move entries: Vec<str>, token: str, now: i64)
     let provider = PROVIDER
     let name = NAME
     let _ = sql"INSERT INTO AspNetUserTokens (UserId, LoginProvider, Name, Value) VALUES ($user_id, $provider, $name, $value) ON CONFLICT (UserId, LoginProvider, Name) DO UPDATE SET Value = excluded.Value".exec()?
+}
+
+/// Ends every session of a user, for when the security stamp changes.
+pub fn forget_sessions(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let provider = PROVIDER
+    let name = NAME
+    let _ = sql"DELETE FROM AspNetUserTokens WHERE UserId = $user_id AND LoginProvider = $provider AND Name = $name".exec()?
 }

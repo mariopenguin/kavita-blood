@@ -247,3 +247,124 @@ pub fn delete_key_answer(req: http.Request, user_id: i64) -> http.Response needs
     // Phase 2: the original sends the user `AuthKeyDeleted` with this id.
     ok_empty()
 }
+
+/// What a key says about itself, apart from the key.
+@derive(sql.Row)
+priv struct HeldKey {
+    id: i64,
+    name: str,
+    length: i64,
+    created: str,
+    expires: Option<str>,
+    accessed: Option<str>,
+    provider: i64,
+}
+
+/// A key's replacement: the new key and, when it expires, the new date.
+priv struct Renewal {
+    id: i64,
+    key: str,
+    expires: Option<str>,
+}
+
+priv const UNREPRESENTABLE: str = "The added or subtracted value results in an un-representable DateTime. (Parameter 'value')"
+
+/// The new date of a key that expires: as long from `now` as it first had. `.None` when the key
+/// does not expire.
+priv fn renewed_expiry(held: HeldKey, now: i64) -> Option<i64> fails { Failed } {
+    let .Some(expires) = held.expires.clone() else { return .None }
+    let .Some(until) = stored_ticks(expires) else { fail failed("a key's expiry date cannot be read") }
+    let .Some(since) = stored_ticks(held.created) else { fail failed("a key's creation date cannot be read") }
+    // Both lie within years 1 to 9999, so the sum cannot overflow.
+    .Some(now + (until - since))
+}
+
+priv fn representable(ticks: i64) -> bool {
+    ticks >= 0 && ticks <= MAX_TICKS
+}
+
+/// The user's keys with `id`, or all of them.
+priv fn held_keys(user_id: i64, id: Option<i64>) -> Vec<HeldKey> needs { sql.Db } fails { sql.Error } {
+    let every = if id.is_none() { 1i64 } else { 0 }
+    let wanted = id ?? 0
+    sql"""
+        SELECT Id AS id, COALESCE(Name, '') AS name, COALESCE(LENGTH("Key"), 0) AS length, CreatedAtUtc AS created,
+            ExpiresAtUtc AS expires, LastAccessedAtUtc AS accessed, Provider AS provider
+        FROM AppUserAuthKey WHERE AppUserId = $user_id AND ($every = 1 OR Id = $wanted) ORDER BY Id
+        """.query_as<HeldKey>()?
+}
+
+priv fn write_renewal(renewal: Renewal) needs { sql.Db } fails { sql.Error } {
+    let id = renewal.id
+    let key = renewal.key.clone()
+    let expires = renewal.expires.clone()
+    let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = $key, ExpiresAtUtc = $expires WHERE Id = $id".exec()?
+}
+
+/// `POST /api/account/rotate-auth-key`. The key keeps its name and its lifetime; the body's name
+/// and date are not used.
+pub fn rotate_key_answer(req: http.Request, user_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let (id, refusal) = query_key_id(req)
+    let request = match move read_key_request(req, refusal) {
+        .Request(found) => found,
+        .Refused(response) => return response,
+    }
+    if refusal is .Some(message) { return validation([(KEY_PARAM.clone(), message.clone())]) }
+    let key = fresh_key(request.key_length.to_u64())?
+    let now = now_ticks(std.sys.Clock.wall())
+    sql.tx_write(|mut tx: sql.Tx| -> http.Response {
+        provide { sql.InTx(tx.id()) } {
+            let rows = held_keys(user_id, .Some(id))?
+            if rows.is_empty() {
+                bad_request()
+            } else {
+                rotate_one(rows[0], key, now)?
+            }
+        }
+    })?
+}
+
+priv fn rotate_one(held: HeldKey, key: str, now: i64) -> http.Response needs { sql.Db } fails { sql.Error, Failed } {
+    let renewed = renewed_expiry(held, now)?
+    if renewed is .Some(ticks) && !representable(ticks) { return server_error(UNREPRESENTABLE) }
+    let expires = renewed.map({ move ticks => ticks_text(ticks) })
+    write_renewal(Renewal { id: held.id, key: key.clone(), expires: expires.clone() })?
+    // Phase 2: the original sends the user `AuthKeyUpdate` with this key.
+    ok_json(AuthKey {
+        id: held.id,
+        key: key.clone(),
+        name: held.name.clone(),
+        created_at_utc: kavita.db.iso(held.created),
+        // Only the new date still knows that it is UTC.
+        expires_at_utc: expires.map({ move at => "${kavita.db.iso(at)}Z" }),
+        last_accessed_at_utc: held.accessed.clone().map({ move at => kavita.db.iso(at) }),
+        provider: held.provider,
+    })
+}
+
+/// `POST /api/account/rotate-all-keys`. Every key gets one of its own length, held within 8 to
+/// 32; a read-only user may do it, as in the original. Nothing changes unless all can.
+pub fn rotate_all_keys_answer(user_id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let now = now_ticks(std.sys.Clock.wall())
+    sql.tx_write(|mut tx: sql.Tx| -> http.Response {
+        provide { sql.InTx(tx.id()) } {
+            let renewals: Vec<Renewal> = []
+            let possible = true
+            for held in held_keys(user_id, .None)? {
+                let renewed = renewed_expiry(held, now)?
+                if renewed is .Some(ticks) && !representable(ticks) {
+                    possible = false
+                    break
+                }
+                let key = fresh_key(std.num.clamp(held.length, 8, 32).to_u64())?
+                renewals.push(Renewal { id: held.id, key, expires: renewed.map({ move ticks => ticks_text(ticks) }) })
+            }
+            if possible {
+                for renewal in renewals { write_renewal(renewal)? }
+                ok_empty()
+            } else {
+                server_error(UNREPRESENTABLE)
+            }
+        }
+    })?
+}

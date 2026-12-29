@@ -253,3 +253,101 @@ test "only one's own keys can be deleted, and never the server's" {
         }
     }
 }
+
+priv fn rotate(query: str, token: str, body: str) -> http.TestRes needs { http.Exchange } {
+    post_json("/api/account/rotate-auth-key$query", token, body)
+}
+
+priv fn rotate_all(token: str) -> http.TestRes needs { http.Exchange } {
+    http.call_exchange(http.TestReq.post("/api/account/rotate-all-keys").bearer(token))
+}
+
+/// Gives a key the dates of one made for ten days in 2020.
+priv fn ten_days(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AppUserAuthKey SET CreatedAtUtc = '2020-01-01 00:00:00', ExpiresAtUtc = '2020-01-11 00:00:00' WHERE Id = $id".exec()?
+}
+
+test "rotating changes the key and restarts its lifetime, and only one's own" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("keys")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.nanos(1_700_000_000_000_000_000))
+            provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+                let (ann, token) = keyed_user("ann", login_roles())?
+                let (bob, _) = keyed_user("bob", login_roles())?
+                let ro_roles: Vec<str> = ["Login", "Read Only"]
+                let (ro, ro_token) = keyed_user("ro", ro_roles)?
+                let body = "{\"keyLength\":16,\"name\":\"ignored\",\"expiresUtc\":\"garbage\"}"
+
+                let id = key_id(ann, "opds")?
+                let old = key_text(id)?
+                let _ = sql"UPDATE AppUserAuthKey SET LastAccessedAtUtc = '2021-02-03 04:05:06.7' WHERE Id = $id".exec()?
+                let done = rotate("?authKeyId=$id", token, body)
+                assert done.status == 200
+                let key = key_text(id)?
+                assert key.len() == 16 && key != old
+                let text = body_of(done)?
+                assert text.starts_with("{\"id\":$id,\"key\":\"$key\",\"name\":\"opds\",\"createdAtUtc\":\"")
+                assert text.ends_with("\",\"expiresAtUtc\":null,\"lastAccessedAtUtc\":\"2021-02-03T04:05:06.7\",\"provider\":1}")
+                assert !text.contains("Z\"")
+                assert with_header_key(old) == 401
+                assert with_header_key(key) == 200
+
+                ten_days(id)?
+                let dated = rotate("?authKeyId=$id", token, body)
+                assert body_of(dated)?.contains("\"createdAtUtc\":\"2020-01-01T00:00:00\",\"expiresAtUtc\":\"2023-11-24T22:13:20Z\"")
+                assert expiry_of(id)? == "2023-11-24 22:13:20"
+
+                let theirs = key_id(bob, "opds")?
+                let their_key = key_text(theirs)?
+                for query in ["?authKeyId=$theirs", "?authKeyId=999", ""] {
+                    let refused = rotate(query, token, body)
+                    assert refused.status == 400
+                    assert body_of(refused)?.contains("\"title\":\"Bad Request\"")
+                }
+                assert key_text(theirs)? == their_key
+                assert body_of(rotate("?authKeyId=x", token, "{\"keyLength\":6,\"name\":\"q\"}"))?.contains("\"errors\":{\"authKeyId\":[\"The value 'x' is not valid.\"],\"KeyLength\":[")
+                assert body_of(rotate("?authKeyId=x", token, "{\"keyLength\":8,\"name\":\"q\"}"))?.contains("\"errors\":{\"authKeyId\":[\"The value 'x' is not valid.\"]}")
+                assert body_of(rotate("?authKeyId=x", token, ""))?.contains("\"errors\":{\"\":[\"A non-empty request body is required.\"],\"dto\":[\"The dto field is required.\"],\"authKeyId\":[")
+                let before = key_text(id)?
+                assert rotate("?authKeyId=$id", token, "{\"keyLength\":7,\"name\":\"q\"}").status == 400
+                assert key_text(id)? == before
+                let own = key_id(ro, "opds")?
+                assert body_of(rotate("?authKeyId=$own", ro_token, body))? == "You are not permitted to this operation"
+
+                // A date that would pass year 9999 changes nothing.
+                let _ = sql"UPDATE AppUserAuthKey SET CreatedAtUtc = '2020-01-01 00:00:00', ExpiresAtUtc = '9999-12-31 23:59:59' WHERE Id = $id".exec()?
+                let beyond = rotate("?authKeyId=$id", token, body)
+                assert beyond.status == 500
+                assert body_of(beyond)?.contains("un-representable DateTime")
+                assert key_text(id)? == before
+                assert rotate_all(token).status == 500
+                assert key_text(id)? == before
+
+                let images = key_id(ann, "image-only")?
+                let kobo = key_id(ann, "Kobo Sync")?
+                ten_days(id)?
+                let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = 'abcdefab-1234-1234-1234-abcdefabcdef' WHERE Id = $images".exec()?
+                let _ = sql"UPDATE AppUserAuthKey SET \"Key\" = 'abc' WHERE Id = $kobo".exec()?
+                let all = rotate_all(token)
+                assert all.status == 200
+                assert body_of(all)? == ""
+                assert key_text(id)?.len() == 16
+                assert key_text(id)? != before
+                assert key_text(images)?.len() == 32
+                assert key_text(kobo)?.len() == 8
+                assert expiry_of(id)? == "2023-11-24 22:13:20"
+                assert expiry_of(images)? == "never"
+                assert key_text(theirs)? == their_key
+
+                let mine = key_text(own)?
+                assert rotate_all(ro_token).status == 200
+                assert key_text(own)? != mine
+                assert http.call_exchange(http.TestReq.post("/api/account/rotate-all-keys")).status == 401
+            }
+        }
+    }
+}
