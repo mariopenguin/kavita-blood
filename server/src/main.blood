@@ -23,7 +23,7 @@ pub layer Api(settings: Settings, table: Vec<kavita.api.Route>): http.Exchange n
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.WorkerLane.None, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.SseHub.None, http.PipeLane.None, http.Ticker.None } {
         // Before anything is logged: a log reader that has gone away must not end the server.
         std.sys.Process.ignore_sigpipe()
         let dir = std.sys.Env.var_non_empty("KAVITA_CONFIG") ?? "config"
@@ -50,7 +50,7 @@ pub fn main() -> u8 {
 }
 
 /// Serves `db` on `address` until the server stops. The error is the text to print.
-priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Result<(), str> needs { std.sys.Host, http.WorkerLane, http.SseHub, http.PipeLane, http.Ticker } {
+priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Result<(), str> needs { std.sys.Host, std.tasks.Tasks, http.SseHub, http.PipeLane, http.Ticker } {
     let port = settings.port
     try {
         // Two ways into the database: noting a key's access gives up at once when another writer
@@ -65,7 +65,7 @@ priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Resul
                     // "Every address" may have fallen back to IPv4, so only a chosen one is named.
                     let place = if means_every_address(settings.ip_addresses) { "every address, port $port" } else { std.sys.SocketAddr.text(address) }
                     std.sys.Stdio.eprintln("Kavita (Blood) listening on $place")
-                    http.serve_exchange_on(listener, http.ServeOptions {})?
+                    serve_beside_workers(settings, db, listener)?
                 }
             }
         }
@@ -77,9 +77,35 @@ priv fn serve(settings: Settings, db: str, address: std.sys.SocketAddr) -> Resul
         | http.RouteConflict.DuplicateRouteId { .. }
         | http.RouteConflict.InvalidPattern { .. }
         | http.RouteConflict.BacktrackLimitExceeded { .. } => return .Err("two routes of this server claim the same address"),
+        http.WorkerLimitExceeded { requested, .. } => return .Err("cannot start $requested password threads"),
         e => return .Err("cannot open $db: $e. Stop whatever else is using it, and check that it can be read and written"),
     }
     .Ok(())
+}
+
+/// Serves on `listener`, with what hashes a password on worker threads.
+priv fn serve_beside_workers(settings: Settings, db: str, listener: std.os.Fd) needs { std.sys.Host, std.tasks.Tasks, http.Exchange, http.SseHub, http.PipeLane, http.Ticker } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    provide { PasswordWorker(settings, db) } {
+        let pool = http.WorkerPool.new(password_pool(PASSWORD_QUEUE))?
+        defer pool.release()
+        scope {
+            let workers = fork { pool.run() }
+            // Closed on every way out, or the scope would wait for the workers for ever.
+            try {
+                provide { http.WorkerLane.FromPool(pool) } {
+                    http.serve_exchange_on(listener, http.ServeOptions {})?
+                }
+            } catch {
+                e => {
+                    pool.close()
+                    std.tasks.Task.join_ok(move workers)
+                    fail e
+                }
+            }
+            pool.close()
+            std.tasks.Task.join_ok(move workers)
+        }
+    }
 }
 
 priv fn means_every_address(ip_addresses: str) -> bool {
