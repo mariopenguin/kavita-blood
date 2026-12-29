@@ -42,6 +42,7 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
 ## 6.4 Roles, libraries and the rest of an account
 - `POST /api/account/update` (`api/users_update.blood`, `api/users_body.blood`,
   `db/users_update.blood`). One write transaction; every judgement comes before the first write.
+- Sessions are now signed refresh tokens (4.11e): a new stamp alone ends them.
 - Followed: the order of the judgements; the stamp is renewed only when the admin role is taken
   away or the new roles hold neither Admin nor Login; a non-admin's libraries are all removed and
   given anew at the end of the side bar; `libraries: null` takes all; `roles: null` is a `500`,

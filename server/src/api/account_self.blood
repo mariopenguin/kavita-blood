@@ -140,10 +140,10 @@ pub fn reset_password_answer(req: http.Request, caller: Caller, token_key: str) 
     if user.id != caller.user_id { return ok_empty() }
     let .Some(changed) = kavita.db.user_by_id(user.id)? else { fail failed("the user is gone") }
     let token = access_token(changed, token_key)?
-    let refresh_token = kavita.auth.new_refresh_token() catch {
+    let session = kavita.auth.new_session() catch {
         std.os.Errno { .. } => fail failed("no random bytes"),
     }
-    kavita.db.store_refresh_token(user.id, refresh_token, unix_now())?
+    let refresh_token = kavita.auth.refresh_token(session, 0, changed.id, changed.security_stamp.clone() ?? "", token_key, unix_now())
     ok_json(FreshTokens { token, refresh_token })
 }
 
