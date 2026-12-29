@@ -130,3 +130,26 @@ On resuming: agents at work were task-4-8d (4.8d), task-5 (5.5a, 5.5b), task-6a 
 Task 5: 5.5a (a9c1135) and 5.5b (c89d41f) saved, 251/251; re-review running. login.blood sender() copies the rest of X-Forwarded-For at every comma: given to the 4.8d agent.
 Seen in a browser with the original's web client: refresh-account runs at every page load, so a limit on stored sessions signs out idle devices.
 Ruling: refresh tokens become signed, with a session and a generation; only renewed sessions take a place (task-4-fixes-4.md, step 4.11e) — the earlier limit of 100 goes away — costs one more review if wrong. main stays at e04ab57, which has the limit of 20, until this is approved.
+Task 5: approved at c89d41f (05:15), nothing left in it; ten places attacked, none ended the server. main waits for 7.4a and 4.11e and their reviews.
+Task 6 agent B done: 6.8 8acb5d7, 6.9 7c435f5, 6.10 17672d8, 6.11 97c0fed, 70/70 answers equal, 253/253 tests; security review running.
+Ruling, provisional: forgot-password and confirm-email reveal whether an address or name exists, as the original does — kept, because the web client shows those answers; the user is asked in the morning. Links are never logged, so without a mail server an admin resets the password instead.
+Quota 05:31: 76 % of 5 h, 87 % weekly, both reset at 09:00.
+Task 4: 4.8d done (2459071, b4cfa03, 60a00bd), worst /api/health 4462 -> 29 ms under 50 sign-ins, account 123/123; review by the finder running.
+Task 4: 4.11e done (b77b0e2), signed refresh tokens, 257/257, 123/123 and 11/11 equal; review by the same reviewer after 4.8d.
+Task 6 agent B: approved at 97c0fed, no Critical or Important. 6.11 was judged from code and tests only: run tests/scenarios/invites.json on a later build (part of 8.2).
+Minors to fix with 6.13: a pending link made by the original is handed out though it cannot work here (invites.blood:133: answer manual-setup-fail); query readers twice (invites.blood:148 and query.blood).
+For later phases: forgot-password may only mail links built from the HostName setting, never from request headers (phase 9); clear-oidc-link must delete the single sign-on cookie (when single sign-on exists).
+## Handover, 29 Dec 05:45 (quota 90 % of 5 h, both windows reset at 09:00)
+After 09:00 nothing starts until the user says so, even if a stored message asks to continue.
+Running when this was written: task-6a (6.6, 6.7 saving), task-7 (7.4a saving), reviewer of 4.8d and 4.11e.
+Then, in this order:
+1. Reviews still missing: 4.8d and 4.11e (diffs review-4e-r1.diff, review-4f-r1.diff), 7.4a (is the stall gone: 90,000 key binds), task 6 agent A 6.1-6.7 (security review: roles, last admin, deleting, passwords, sessions).
+2. 6.12, 6.13 and the two minors of agent B.
+3. 4.12, 8.1 and 8.2 on one build: every scenario file in tests/scenarios, first-user.sh, stall.sh, and the round trip with the original.
+4. 8.3 whole review, then main to that commit, after a full test run on it alone.
+5. Phase 2: docs/phases/phase-2/plan.md.
+main is at e04ab57. Everything after it waits for the reviews above.
+Task 4: 4.8d approved at 60a00bd and 4.11e at b77b0e2 (05:55), Minors only.
+Ruling: a steady flood of sign-ins for unknown names can close sign-in, since each costs as much as a real one so that names cannot be guessed by time; people already signed in do not notice. Kept; the installation guide (phase 11) advises a rate limit on /api/account/login in the reverse proxy for a server open to the internet.
+Ruling: a used refresh token works again if its session is dropped from the 500 or the row is damaged; it still needs a valid stamp and an age under 30 days.
+Task 7: 7.4a in 1d33f99, 50,000 key binds 23.6 s -> 0.39 s; re-review by the same reviewer started 05:50.
