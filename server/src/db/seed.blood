@@ -83,7 +83,6 @@ priv fn seed_settings(root: str, settings: kavita.Settings, now: std.time.Timest
     put_setting(3, "Debug")?
     put_setting(6, "true")?
     put_setting(7, "true")?
-    put_setting(9, "/")?
     put_setting(10, install_id)?
     put_setting(11, KAVITA_VERSION)?
     put_setting(12, bookmarks)?

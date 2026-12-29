@@ -14,8 +14,9 @@ priv const DAYS_BEFORE_YEAR_ONE: i64 = 306
 /// What the text of an expiry date comes to.
 priv enum Expiry {
     Never,
-    /// Local time. `zoned` when the text named a zone, which the original remembers.
-    At(i64, bool),
+    /// Local time, and the UTC instant when the text named a zone, which the original
+    /// remembers.
+    At(i64, Option<i64>),
     /// The message the original's parser fails with.
     Unreadable(str),
 }
@@ -171,11 +172,16 @@ priv fn zone_part(mut r: Reader) -> Option<i64> {
     .Some(sign * (hours * 3600 + minutes * 60))
 }
 
+/// The instant of `ticks`, held where a `Timestamp` reaches; zones outside it follow the rules
+/// of its ends.
+priv fn timestamp_of(ticks: i64) -> std.time.Timestamp {
+    let held = std.num.clamp(ticks - EPOCH_TICKS, -8_000_000_000 * TICKS_PER_SECOND, 8_000_000_000 * TICKS_PER_SECOND)
+    std.time.Timestamp { ns: held * 100 }
+}
+
 /// Seconds east of UTC of this machine's zone at `ticks`.
 priv fn zone_at(ticks: i64) -> i64 needs { std.sys.Clock } {
-    // Held where a `Timestamp` reaches; zones outside it follow the rules of its ends.
-    let held = std.num.clamp(ticks - EPOCH_TICKS, -8_000_000_000 * TICKS_PER_SECOND, 8_000_000_000 * TICKS_PER_SECOND)
-    std.sys.Clock.zone_offset(std.time.Timestamp { ns: held * 100 }) ?? 0
+    std.sys.Clock.zone_offset(timestamp_of(ticks)) ?? 0
 }
 
 /// Reads the forms the web client and other programs send: ISO 8601 and `M/d/yyyy`. .NET's
@@ -216,13 +222,13 @@ priv fn read_expiry(given: Option<str>) -> Expiry needs { std.sys.Clock } {
     let wall = days_of(year, month, day) * TICKS_PER_DAY + (hour * 3600 + minute * 60 + second) * TICKS_PER_SECOND + fraction
     let .Some(east) = offset else {
         if wall > MAX_TICKS { return .Unreadable(unknown) }
-        return .At(wall, false)
+        return .At(wall, .None)
     }
     let universal = wall - east * TICKS_PER_SECOND
     // .NET carries a time before year 1 round to its first day.
     if universal < 0 { universal += TICKS_PER_DAY }
     if universal > MAX_TICKS { return .Unreadable("The DateTime represented by the string '$text' is out of range.") }
-    .At(std.num.clamp(universal + zone_at(universal) * TICKS_PER_SECOND, 0, MAX_TICKS), true)
+    .At(std.num.clamp(universal + zone_at(universal) * TICKS_PER_SECOND, 0, MAX_TICKS), .Some(universal))
 }
 
 /// The ticks of a date as stored, `yyyy-MM-dd HH:mm:ss[.fffffff]`.

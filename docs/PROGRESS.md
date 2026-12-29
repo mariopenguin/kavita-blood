@@ -87,7 +87,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 4.11c Mantener la sesión abierta en varios dispositivos a la vez
 - [x] 4.11d Comprobar la 4.11c y avanzar `main`
 - [x] 4.8d-1 Hacer seguro lo que daba por hecho un solo hilo
-- [ ] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
+- [x] 4.8d-2 Comprobar las contraseñas en hilos aparte, con cola limitada
 - [ ] 4.8d-3 Medir con `tools/compare/stall.sh` que el servidor no se para
 - [ ] 4.12 Comparador con el original (`account.json`)
 - [ ] 4.13 Revisión, correcciones y `main`
@@ -99,6 +99,8 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 5.4 Comparador
 - [ ] 5.5a Que una cabecera rara no apague el servidor, y dirección base al arrancar
 - [ ] 5.5b Buscar el mismo error en todo el código
+- [x] 5.5a Correcciones de la revisión: cabeceras, fecha, nombres y BaseUrl
+- [ ] 5.5b El mismo fallo en el resto del código
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)
@@ -111,7 +113,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 6.7 Cambiar contraseña
 - [x] 6.8 Invitar y ver el enlace
 - [x] 6.9 Confirmar invitación y cambio de correo
-- [ ] 6.10 Contraseña olvidada
+- [x] 6.10 Contraseña olvidada
 - [ ] 6.11 Reenviar confirmación y resto de rutas
 - [ ] 6.12 Un usuario normal recibe un rechazo en cada ruta de administración
 - [ ] 6.13 Comparador
