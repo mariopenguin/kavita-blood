@@ -91,3 +91,138 @@ test "what an invitation refuses, in the original's words" {
         }
     }
 }
+
+priv const PASSWORD_RULE: str = "The field Password must be a string with a minimum length of 6 and a maximum length of 256."
+
+priv fn confirm(email: str, token: str, password: str, username: str) -> http.TestRes needs { http.Exchange } {
+    post_as("/api/account/confirm-email", "", "{\"email\":\"$email\",\"token\":\"$token\",\"password\":\"$password\",\"username\":\"$username\"}")
+}
+
+priv fn update_to(email: str, token: str) -> http.TestRes needs { http.Exchange } {
+    post_as("/api/account/confirm-email-update", "", "{\"email\":\"$email\",\"token\":\"$token\"}")
+}
+
+/// Invites `email` and returns the link token.
+priv fn invited(admin: str, email: str) -> str needs { sql.Db, http.Exchange } fails { sql.Error } {
+    assert post_as("/api/account/invite", admin, "{\"email\":\"$email\",\"roles\":[\"Login\"],$AGE}").status == 200
+    let id = sql"SELECT max(Id) FROM AspNetUsers".scalar<i64>()?
+    kavita.db.link_token_of(id)?
+}
+
+priv fn stored_stamp(id: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT SecurityStamp FROM AspNetUsers WHERE Id = $id".scalar<str>()?
+}
+
+test "an invitation is confirmed once, by its own token and address" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("confirm")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin = invite_setup()?
+            let token = invited(admin, "new@x.org")?
+            let other = invited(admin, "other@x.org")?
+            let bad = "400 Invalid email confirmation"
+            assert line(confirm("nobody@x.org", token, "Passw0rd!", "new"))? == bad
+            assert line(confirm("other@x.org", token, "Passw0rd!", "new"))? == bad
+            assert line(confirm("new@x.org", other, "Passw0rd!", "new"))? == bad
+            assert line(confirm("boss@x.org", token, "Passw0rd!", "boss"))? == bad
+            assert line(update_to("thief@x.org", token))? == bad
+            assert line(confirm("new@x.org", token, "Passw0rd!", "boss"))? == "400 [{\"status\":400,\"message\":\"username-taken\",\"details\":null}]"
+            assert line(confirm("new@x.org", token, "Passw0rd!", "b d"))? == "400 [{\"status\":400,\"message\":\"invalid-username\",\"details\":null}]"
+            assert line(confirm("new@x.org", token, "123", "new"))?.contains(PASSWORD_RULE)
+            assert sql"SELECT count(*) FROM AspNetUsers WHERE PasswordHash IS NOT NULL AND Id > 1".scalar<i64>()? == 0
+
+            let before = stored_stamp(2)?
+            let res = confirm("NEW@x.org", token, "Passw0rd!", "Newcomer")
+            assert res.status == 200
+            assert res.body_text()?.starts_with("{\"id\":2,\"oidcId\":null,\"username\":\"Newcomer\",\"email\":\"new@x.org\",\"roles\":[\"Pleb\",\"Login\"],\"token\":\"eyJ")
+            assert sql"SELECT count(*) FROM AspNetUsers WHERE Id = 2 AND EmailConfirmed = 1 AND ConfirmationToken IS NULL AND NormalizedUserName = 'NEWCOMER' AND RowVersion = 16".scalar<i64>()? == 1
+            assert stored_stamp(2)? != before
+            let .Some(user) = kavita.db.user_by_id(2)? else {
+                assert false
+                return
+            }
+            assert kavita.auth.verify_password(user.password_hash ?? "", "Passw0rd!")
+            assert line(confirm("new@x.org", token, "Passw0rd!", "Newcomer"))? == bad
+
+            // A new stamp voids the link that was not used.
+            let _ = sql"UPDATE AspNetUsers SET SecurityStamp = 'CHANGED' WHERE Id = 3".exec()?
+            assert line(confirm("other@x.org", other, "Passw0rd!", "other"))? == bad
+        }
+    }
+}
+
+test "an e-mail change holds only for the address its link was made for" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("change")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let _ = invite_setup()?
+            let roles: Vec<str> = ["Login"]
+            let kim = kavita.db.create_user("kim", "kim@x.org", "hash", roles)?
+            let token = kavita.auth.new_link_token(.EmailChange, kim, stored_stamp(kim)?, "kim2@x.org", unix_now())?
+            kavita.db.store_link_token(kim, token)?
+            let bad = "400 Invalid email confirmation"
+            assert line(update_to("thief@x.org", token))? == bad
+            assert line(confirm("kim@x.org", token, "Passw0rd!", "kim"))? == bad
+            let _ = sql"UPDATE AspNetUsers SET Email = 'kim2@x.org' WHERE Id = 1".exec()?
+            assert line(update_to("kim2@x.org", token))? == "400 You cannot share emails across multiple accounts"
+            let _ = sql"UPDATE AspNetUsers SET Email = 'boss@x.org' WHERE Id = 1".exec()?
+            let _ = sql"INSERT INTO AspNetUserTokens (UserId, LoginProvider, Name, Value) VALUES ($kim, 'RefreshTokenProvider', 'RefreshToken', 'x')".exec()?
+            assert line(update_to("kim2@x.org", token))? == "200 "
+            assert sql"SELECT count(*) FROM AspNetUsers WHERE Id = $kim AND Email = 'kim2@x.org' AND NormalizedEmail = 'KIM2@X.ORG' AND EmailConfirmed = 1 AND ConfirmationToken IS NULL".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM AspNetUserTokens WHERE UserId = $kim".scalar<i64>()? == 0
+            assert line(update_to("kim2@x.org", token))? == bad
+        }
+    }
+}
+
+/// Values a stranger can send: an accented letter, an empty text and a very long one.
+priv fn hostile() -> Vec<str> {
+    ["é", "", "é".repeat(70_000), ".".repeat(70_000), "i.é.é.é.é", "é@é", "%FF"]
+}
+
+priv fn raw_post(path: str, before: str, after: str) -> u16 needs { http.Exchange } {
+    let bytes = std.bytes.of_str(before)
+    bytes.push(0xffu8)
+    for i in 0..after.len() { bytes.push(after.byte(i)) }
+    let req = http.TestReq.post(path).header("Content-Type", "application/json").body_bytes(bytes.view_of())
+    http.call_exchange(req).status
+}
+
+test "no value of a confirmation ends the server or gets anything" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("hostile")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin = invite_setup()?
+            let token = invited(admin, "new@x.org")?
+            for value in hostile() {
+                assert confirm(value, token, "Passw0rd!", "new").status == 400
+                assert confirm("new@x.org", value, "Passw0rd!", "new").status == 400
+                assert confirm("new@x.org", token, value, value).status == 400
+                assert update_to(value, value).status == 400
+                assert update_to(value, token).status == 400
+            }
+            let confirm_path = "/api/account/confirm-email"
+            assert raw_post(confirm_path, "{\"email\":\"", "\",\"token\":\"x\",\"password\":\"Passw0rd!\",\"username\":\"a\"}") == 400
+            assert raw_post(confirm_path, "{\"email\":\"new@x.org\",\"token\":\"", "\",\"password\":\"Passw0rd!\",\"username\":\"a\"}") == 400
+            assert raw_post("/api/account/confirm-email-update", "{\"email\":\"a\",\"token\":\"", "\"}") == 400
+            assert sql"SELECT count(*) FROM AspNetUsers WHERE PasswordHash IS NOT NULL AND Id > 1".scalar<i64>()? == 0
+
+            // The same as what an invitation is sent to.
+            for value in hostile() {
+                let status = post_as("/api/account/invite", admin, "{\"email\":\"$value\",\"roles\":[],$AGE}").status
+                assert status == 200 || status == 400
+                assert get("/api/account/invite-url?userId=$value&withBaseUrl=$value", admin).status != 500
+            }
+            assert raw_post("/api/account/invite", "{\"email\":\"", "\"}") != 500
+        }
+    }
+}

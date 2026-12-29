@@ -40,3 +40,17 @@ unconfirmed, plus library access and side-bar entries.
 - The address is looked up as `lower(Email)`: a stored upper-case letter outside ASCII is never
   found by e-mail. Followed.
 - A database error during an invitation is a `500`, not the original's "issue inviting" `400`.
+
+## 6.9 Confirm an invitation and an e-mail change
+
+`api/confirm.blood`. Both routes are `Anyone`. Nothing is written and no session given unless the
+presented token is the stored one and holds; it is judged before the password is hashed (a
+stranger cannot make the server hash) and again in the write transaction (single use). A new stamp
+also ends the user's sessions. Tests send `é`, a raw 0xFF byte, empty and very long values.
+
+**Password hashing in a request:** `confirm-email` (`api/confirm.blood`, `hashed`).
+
+**Unsafe in the original, followed, to be decided:** for an address with an account,
+`confirm-email` judges the user name before the token, so a stranger without a token learns that
+the address has an account and whether a user name is taken (`username-taken`); an unknown
+address answers `Invalid email confirmation`.
