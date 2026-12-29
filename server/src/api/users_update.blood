@@ -1,0 +1,83 @@
+/// `POST /api/account/update`, by which an admin changes an account.
+namespace kavita.api
+
+/// The judgements are the original's, in its order, but nothing is written unless all of them
+/// hold, and the only admin cannot stop being one.
+pub fn update_account_answer(req: http.Request, caller_id: i64) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    let properties: Vec<Property> = [
+        optional("userId", .Int), optional("username", .Text), optional("roles", .Texts), optional("libraries", .Ints),
+        optional("ageRestriction", .AgeRestriction), optional("email", .Text), optional("identityProvider", .Provider),
+    ]
+    let got = match move read_dto(req, "UpdateUserDto", "dto", properties.view_of(), false) {
+        .Values(found) => found,
+        .Nothing => return fail_nothing()?,
+        .Refused(response) => return response,
+    }
+    let age = age_given(got.view_of(), 4)
+    let provider = number_given(got.view_of(), 6, 0)
+    let errors: Vec<(str, str)> = []
+    if age is .Some((rating, _)) && !is_age_rating(rating) { errors.push(("AgeRestriction.AgeRating", "The field AgeRating is invalid.")) }
+    if provider != 0 && provider != 1 { errors.push(("IdentityProvider", "The field IdentityProvider is invalid.")) }
+    if !errors.is_empty() { return validation(errors) }
+
+    let change = kavita.db.AccountChange {
+        user_id: number_given(got.view_of(), 0, 0),
+        username: text_given(got.view_of(), 1) ?? "",
+        email: text_given(got.view_of(), 5) ?? "",
+        roles: words_given(got.view_of(), 2),
+        libraries: numbers_given(got.view_of(), 3),
+        age,
+        provider,
+    }
+    // The admin's own address is not changed by this route.
+    let email = if change.user_id == caller_id { "" } else { change.email.clone() }
+    change.email = email
+    let outcome = kavita.db.update_account(change) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+        e => fail e,
+    }
+    let locale = kavita.db.locale_of(caller_id)?
+    match outcome {
+        .Done => ok_empty(),
+        .NoUser => refusal("no-user", locale),
+        .ProviderOfFirstAdmin => refusal("cannot-change-identity-provider-original-user", locale),
+        .OidcManaged => refusal("oidc-managed", locale),
+        .NameTaken => refusal("username-taken", locale),
+        .EmailTaken => refusal("email-taken", locale),
+        .RoleTwice(name) => identity_error("UserAlreadyInRole", "User already in role '${name}'."),
+        .LastAdmin => refusal("generic-user-update", locale),
+        .NoRoles => fail failed("no roles given"),
+        .UnknownRole => fail failed("unknown role"),
+        .NoAge => fail failed("no age restriction given"),
+    }
+}
+
+priv fn fail_nothing() -> http.Response fails { Failed } {
+    fail failed("no body")
+}
+
+/// The age ratings the original knows.
+pub fn is_age_rating(rating: i64) -> bool {
+    rating >= -1 && rating <= 14
+}
+
+priv fn age_given(got: [Got], at: u64) -> Option<(i64, bool)> {
+    match got_at(got, at) {
+        .Parts(parts) => .Some((number_given(parts.view_of(), 0, -1), switch_given(parts.view_of(), 1, false))),
+        _ => .None,
+    }
+}
+
+priv fn words_given(got: [Got], at: u64) -> Option<Vec<str>> {
+    match got_at(got, at) {
+        .WordList(words) => .Some(move words),
+        _ => .None,
+    }
+}
+
+priv fn numbers_given(got: [Got], at: u64) -> Vec<i64> {
+    match got_at(got, at) {
+        .Numbers(numbers) => move numbers,
+        _ => [],
+    }
+}

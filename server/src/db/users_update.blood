@@ -1,0 +1,202 @@
+/// What an admin changes of an account: the name, the e-mail, the roles, the libraries, the age
+/// restriction and who vouches for the user. All of it in one transaction, or none of it.
+namespace kavita.db
+
+priv const RATING_NOT_APPLICABLE: i64 = -1
+/// The side bar's stream type of a library.
+priv const LIBRARY_STREAM: i64 = 4
+
+/// What the request asked for. `.None` stands for a property left out or `null`.
+pub struct AccountChange {
+    pub user_id: i64,
+    pub username: str,
+    pub email: str,
+    pub roles: Option<Vec<str>>,
+    pub libraries: Vec<i64>,
+    /// The age rating and whether unknowns are included.
+    pub age: Option<(i64, bool)>,
+    pub provider: i64,
+}
+
+/// What became of it. Only `Done` and `DoneProvider` wrote anything.
+pub enum Updated {
+    Done,
+    NoUser,
+    ProviderOfFirstAdmin,
+    OidcManaged,
+    NameTaken,
+    EmailTaken,
+    /// The same role twice, in two spellings.
+    RoleTwice(str),
+    /// Nobody would be left to administer the server.
+    LastAdmin,
+    /// The original ends these with a 500.
+    NoRoles,
+    UnknownRole,
+    NoAge,
+}
+
+@derive(std.Json)
+priv struct SyncSetting {
+    @std.Json(rename: "Authority") authority: Option<str> = .None,
+    @std.Json(rename: "SyncUserSettings") sync_user_settings: bool = false,
+}
+
+/// Whether the single sign-on service decides about its users. A setting that is absent or
+/// cannot be read says no.
+pub fn users_are_synced() -> bool needs { sql.Db } fails { sql.Error } {
+    let stored = sql"SELECT Value FROM ServerSetting WHERE Key = 40".scalar_opt<str>()? ?? ""
+    let read: Result<SyncSetting, std.json.Bad> = try std.json.decode(stored)
+    match read {
+        .Ok(oidc) => oidc.sync_user_settings && !(oidc.authority ?? "").is_empty(),
+        .Err(_) => false,
+    }
+}
+
+pub fn update_account(change: AccountChange) -> Updated needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.tx_write(|mut tx: sql.Tx| -> Updated {
+        provide { sql.InTx(tx.id()) } { apply_change(change)? }
+    })?
+}
+
+@derive(sql.Row)
+priv struct Held {
+    id: i64,
+    name: str,
+}
+
+priv fn apply_change(change: AccountChange) -> Updated needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let user_id = change.user_id
+    let .Some(user) = user_by_id(user_id)? else { return .NoUser }
+    let provider = change.provider
+
+    let first = first_admin()? ?? 0
+    if user_id == first {
+        if provider == 1 { return .ProviderOfFirstAdmin }
+    } else if users_are_synced()? {
+        let current = sql"SELECT IdentityProvider FROM AspNetUsers WHERE Id = $user_id".scalar<i64>()?
+        if current == 1 && provider == 1 { return .OidcManaged }
+        if provider == 1 {
+            set_provider(user_id, provider)?
+            return .Done
+        }
+    }
+
+    let renamed = change.username != user.user_name
+    if renamed && name_problem(change.username)?.is_some() { return .NameTaken }
+    let moved = !change.email.is_empty() && change.email != (user.email.clone() ?? "")
+    if moved && user_by_lower_email(change.email)?.is_some() { return .EmailTaken }
+
+    let .Some(asked) = change.roles.clone() else { return .NoRoles }
+    // Role names are found whatever their case, and each may be given once.
+    let known = Map.new<str, i64>()
+    for role in sql"SELECT Id AS id, COALESCE(NormalizedName, '') AS name FROM AspNetRoles".query_as<Held>()? {
+        let _ = known.insert(role.name.clone(), role.id)
+    }
+    let had = Set.new<i64>()
+    for role_id in sql"SELECT RoleId AS role_id FROM AspNetUserRoles WHERE UserId = $user_id".query_as<RoleId>()? {
+        let _ = had.insert(role_id.role_id)
+    }
+    let wanted = Set.new<i64>()
+    let spellings = Set.new<str>()
+    let repeated: Option<str> = .None
+    for name in asked {
+        if !spellings.insert(name.clone()) { continue }
+        let .Some(role_id) = known.get_cloned(normalized(name)) else { return .UnknownRole }
+        if !wanted.insert(role_id) { repeated = .Some(name.clone()) }
+    }
+    let .Some(admin_role) = known.get_cloned("ADMIN") else { return .UnknownRole }
+    let .Some(login_role) = known.get_cloned("LOGIN") else { return .UnknownRole }
+    let .Some(pleb_role) = known.get_cloned("PLEB") else { return .UnknownRole }
+    let admin = wanted.contains(admin_role)
+    if !admin { let _ = wanted.insert(pleb_role) }
+    let held = had.len()
+    let same = held == wanted.len() && all_of(user_id, wanted)?
+    if !same && repeated is .Some(name) { return .RoleTwice(name.clone()) }
+    if had.contains(admin_role) && !admin && !has_other_admin(user_id)? { return .LastAdmin }
+    let age = if admin {
+        (RATING_NOT_APPLICABLE, true)
+    } else {
+        let .Some(given) = change.age else { return .NoAge }
+        given
+    }
+
+    // Everything holds: write.
+    set_provider(user_id, provider)?
+    if renamed {
+        let name = change.username
+        let upper = normalized(name)
+        let _ = sql"UPDATE AspNetUsers SET UserName = $name, NormalizedUserName = $upper WHERE Id = $user_id".exec()?
+    }
+    if moved {
+        let email = change.email
+        let upper = normalized(email)
+        let _ = sql"UPDATE AspNetUsers SET Email = $email, NormalizedEmail = $upper, EmailConfirmed = 1 WHERE Id = $user_id".exec()?
+    }
+    let (rating, unknowns) = age
+    let _ = sql"UPDATE AspNetUsers SET AgeRestriction = $rating, AgeRestrictionIncludeUnknowns = $unknowns, RowVersion = min(RowVersion, 9223372036854775000) + 2 WHERE Id = $user_id".exec()?
+    set_libraries(user_id, change.libraries.clone(), admin)?
+    if !same {
+        let _ = sql"DELETE FROM AspNetUserRoles WHERE UserId = $user_id".exec()?
+        for role in sql"SELECT Id AS id, COALESCE(Name, '') AS name FROM AspNetRoles ORDER BY Id".query_as<Held>()? {
+            let role_id = role.id
+            if wanted.contains(role_id) {
+                let _ = sql"INSERT INTO AspNetUserRoles (UserId, RoleId) VALUES ($user_id, $role_id)".exec()?
+            }
+        }
+        // Only losing the admin role or the right to sign in ends the sessions.
+        if !admin && (had.contains(admin_role) || !wanted.contains(login_role)) { renew_security_stamp(user_id)? }
+    }
+    .Done
+}
+
+@derive(sql.Row)
+priv struct RoleId {
+    role_id: i64,
+}
+
+/// Whether every role the user holds is among `wanted`.
+priv fn all_of(user_id: i64, wanted: Set<i64>) -> bool needs { sql.Db } fails { sql.Error } {
+    for held in sql"SELECT RoleId AS role_id FROM AspNetUserRoles WHERE UserId = $user_id".query_as<RoleId>()? {
+        if !wanted.contains(held.role_id) { return false }
+    }
+    true
+}
+
+priv fn set_provider(user_id: i64, provider: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET IdentityProvider = $provider WHERE Id = $user_id".exec()?
+}
+
+@derive(sql.Row)
+priv struct Stream {
+    id: i64,
+}
+
+/// An admin gets every library. Anyone else loses them all, with their places in the side bar,
+/// and gets the ones asked for anew, at its end.
+priv fn set_libraries(user_id: i64, asked: Vec<i64>, admin: bool) needs { sql.Db } fails { sql.Error } {
+    if !admin {
+        let _ = sql"DELETE FROM AppUserLibrary WHERE AppUsersId = $user_id".exec()?
+        let removed = sql"DELETE FROM AppUserSideNavStream WHERE AppUserId = $user_id AND LibraryId IN (SELECT Id FROM Library)".exec()?
+        if removed > 0 {
+            let position: i64 = 0
+            for stream in sql"SELECT Id AS id FROM AppUserSideNavStream WHERE AppUserId = $user_id ORDER BY \"Order\", Id".query_as<Stream>()? {
+                let id = stream.id
+                let _ = sql"UPDATE AppUserSideNavStream SET \"Order\" = $position WHERE Id = $id".exec()?
+                position += 1
+            }
+        }
+    }
+    let chosen = Set.new<i64>()
+    for id in asked { let _ = chosen.insert(id) }
+    for library in sql"SELECT Id AS id, COALESCE(Name, '') AS name FROM Library ORDER BY Id".query_as<Held>()? {
+        if !admin && !chosen.contains(library.id) { continue }
+        let library_id = library.id
+        let name = library.name.clone()
+        let _ = sql"INSERT OR IGNORE INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($user_id, $library_id)".exec()?
+        let there = sql"SELECT count(*) FROM AppUserSideNavStream WHERE AppUserId = $user_id AND LibraryId = $library_id".scalar<i64>()?
+        if there == 0 {
+            let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", LibraryId, StreamType, Visible, AppUserId) SELECT $name, 0, COALESCE(MAX(\"Order\"), 0) + 1, $library_id, $LIBRARY_STREAM, 1, $user_id FROM AppUserSideNavStream WHERE AppUserId = $user_id".exec()?
+        }
+    }
+}

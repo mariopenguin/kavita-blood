@@ -192,3 +192,88 @@ test "deleting a user takes what is theirs and nothing of anyone else" {
         }
     }
 }
+
+/// Posts an account change and tells status and body in one line.
+priv fn change(token: str, body: str) -> str needs { http.Exchange } fails { std.Malformed } {
+    answered(post_as("/api/account/update", token, body))?
+}
+
+priv fn account_of(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.UserName || ' ' || COALESCE(u.Email, '') || ' ' || u.AgeRestriction || ' ' || u.AgeRestrictionIncludeUnknowns || ' roles ' || COALESCE((SELECT group_concat(RoleId) FROM (SELECT RoleId FROM AspNetUserRoles WHERE UserId = u.Id ORDER BY RoleId)), '-') || ' libraries ' || COALESCE((SELECT group_concat(LibrariesId) FROM (SELECT LibrariesId FROM AppUserLibrary WHERE AppUsersId = u.Id ORDER BY LibrariesId)), '-') || ' ' || u.SecurityStamp FROM AspNetUsers u WHERE u.Id = $user".scalar<str>()?
+}
+
+priv fn side_bar(user: i64) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(group_concat(COALESCE(LibraryId, 0) || ':' || \"Order\"), '') FROM (SELECT LibraryId, \"Order\" FROM AppUserSideNavStream WHERE AppUserId = $user ORDER BY \"Order\")".scalar<str>()?
+}
+
+test "an admin changes an account, all of it or nothing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("update")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let (boss, admin) = person_with_token("boss", ["Admin"])?
+            let (amy, amy_token) = person_with_token("amy", ["Pleb", "Login"])?
+            let _ = sql"UPDATE AspNetUsers SET Email = 'bea@x.com', NormalizedEmail = 'BEA@X.COM' WHERE Id = $boss".exec()?
+            add_library(1, "Books", 2, "/a")?
+            add_library(2, "Comics", 1, "/b")?
+            let _ = sql"DELETE FROM AppUserSideNavStream WHERE AppUserId = $amy".exec()?
+            let _ = sql"INSERT INTO AppUserSideNavStream (Name, IsProvided, \"Order\", StreamType, Visible, AppUserId) VALUES ('a', 1, 4, 1, 1, $amy)".exec()?
+
+            assert change(admin, "{}")? == "400 User does not exist"
+            assert change(amy_token, "{}")?.starts_with("403")
+            assert change(admin, "")?.contains("A non-empty request body is required.")
+            assert change(admin, "{\"identityProvider\":7}")?.contains("\"IdentityProvider\":[\"The field IdentityProvider is invalid.\"]")
+            assert change(admin, "{\"ageRestriction\":{\"ageRating\":99,\"includeUnknowns\":true}}")?.contains("\"AgeRestriction.AgeRating\"")
+            assert change(admin, "{\"ageRestriction\":{}}")?.contains("missing required properties including: 'ageRating', 'includeUnknowns'.")
+
+            let age = "\"ageRestriction\":{\"ageRating\":5,\"includeUnknowns\":false}"
+            let good = "\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"Login\"],\"libraries\":[2,1,1,77],$age"
+            assert change(admin, "{$good}")? == "200 "
+            assert account_of(amy)? == "amy amy@x 5 0 roles 2,7 libraries 1,2 STAMP-amy"
+            assert side_bar(amy)? == "0:4,1:5,2:6"
+            assert change(admin, "{\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"login\"],\"libraries\":[2],$age}")? == "200 "
+            assert account_of(amy)? == "amy amy@x 5 0 roles 2,7 libraries 2 STAMP-amy"
+            assert side_bar(amy)? == "0:0,2:1"
+
+            // Each refusal leaves the account as it was.
+            let before = account_of(amy)?
+            for (body, answer) in [
+                ("\"userId\":$amy,\"username\":\"BOSS\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"AMY\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"é\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"${"é".repeat(1000)}\",\"roles\":[],$age", "400 Username already taken"),
+                ("\"userId\":$amy,\"username\":\"amy\",\"email\":\"BEA@x.com\",\"roles\":[],$age", "400 Email already in use"),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"é\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"${"x".repeat(100000)}\"],$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",$age", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[]", "500 "),
+                ("\"userId\":$amy,\"username\":\"amy\",\"roles\":[\"Login\",\"LOGIN\",\"Bookmark\"],$age", "400 [{\"code\":\"UserAlreadyInRole\",\"description\":\"User already in role 'LOGIN'.\"}]"),
+            ] {
+                assert change(admin, "{$body}")? == answer
+                assert account_of(amy)? == before
+            }
+            for value in ["é", "", "x".repeat(100000)] {
+                assert change(admin, "{\"userId\":\"$value\"}")?.starts_with("400")
+            }
+            assert raw_post("/api/account/update", "{\"username\":\"", "\"}") < 500
+
+            // The only admin stays one; an admin's own address is not touched.
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"roles\":[\"Login\"],$age}")? == "400 There was an exception when updating the user"
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"email\":\"é@x\",\"roles\":[\"Admin\",\"Login\"],\"identityProvider\":1}")? == "400 Identity Provider of the original admin account cannot be changed"
+            assert change(admin, "{\"userId\":$boss,\"username\":\"boss\",\"email\":\"é@x\",\"roles\":[\"Admin\",\"Login\"]}")? == "200 "
+            assert account_of(boss)? == "boss bea@x.com -1 1 roles 1,7 libraries 1,2 STAMP-boss"
+
+            // Making an admin keeps the token; unmaking one ends the sessions.
+            assert change(admin, "{\"userId\":$amy,\"username\":\"Amy2\",\"email\":\"é@x\",\"roles\":[\"admin\"]}")? == "200 "
+            assert account_of(amy)? == "Amy2 é@x -1 1 roles 1 libraries 1,2 STAMP-amy"
+            assert change(admin, "{\"userId\":$amy,\"username\":\"Amy2\",\"roles\":[\"Login\"],$age}")? == "200 "
+            assert !account_of(amy)?.ends_with("STAMP-amy")
+            assert account_of(amy)?.contains(" roles 2,7 libraries - ")
+            assert get("/api/account", amy_token).status == 401
+        }
+    }
+}

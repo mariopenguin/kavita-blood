@@ -1,0 +1,271 @@
+/// The bodies of the account routes, which hold numbers, switches, lists and an object besides
+/// text, read as ASP.NET binds them to their DTOs.
+namespace kavita.api
+
+priv const DTO_NAMES: str = "Kavita.Models.DTOs.Account."
+priv const IDENTITY_PROVIDER: str = "Kavita.Models.Entities.Enums.IdentityProvider"
+
+/// What a property holds. `int` is also read from a string holding one, an enum is not.
+@derive(Copy)
+pub enum Shape {
+    Text,
+    Int,
+    Flag,
+    AgeRating,
+    Provider,
+    Texts,
+    Ints,
+    AgeRestriction,
+}
+
+/// A property of a DTO. A `required` one is a C# `required` member.
+pub struct Property {
+    name: str,
+    shape: Shape,
+    required: bool,
+}
+
+pub fn optional(name: str, shape: Shape) -> Property {
+    Property { name: name.clone(), shape, required: false }
+}
+
+pub fn demanded(name: str, shape: Shape) -> Property {
+    Property { name: name.clone(), shape, required: true }
+}
+
+/// What the body said of a property.
+pub enum Got {
+    Missing,
+    Null,
+    Number(i64),
+    Switch(bool),
+    Words(str),
+    WordList(Vec<str>),
+    Numbers(Vec<i64>),
+    Parts(Vec<Got>),
+}
+
+/// The value of the property asked for at `at`.
+pub fn got_at(got: [Got], at: u64) -> Got {
+    if at < got.len() { got[at].clone() } else { .Missing }
+}
+
+pub fn text_given(got: [Got], at: u64) -> Option<str> {
+    match got_at(got, at) {
+        .Words(text) => .Some(move text),
+        _ => .None,
+    }
+}
+
+pub fn number_given(got: [Got], at: u64, default: i64) -> i64 {
+    match got_at(got, at) {
+        .Number(number) => number,
+        _ => default,
+    }
+}
+
+pub fn switch_given(got: [Got], at: u64, default: bool) -> bool {
+    match got_at(got, at) {
+        .Switch(set) => set,
+        _ => default,
+    }
+}
+
+/// The values of a body, one for each property asked for, or the answer that refuses it.
+pub enum Parsed {
+    Values(Vec<Got>),
+    /// The body is the word `null`, which a DTO that may be absent accepts.
+    Nothing,
+    Refused(http.Response),
+}
+
+/// `dto` and `param` are the original's names for the class and for what the body becomes.
+/// `nullable` says the action takes no body at all as well as one.
+pub fn read_dto(req: http.Request, dto: str, param: str, properties: [Property], nullable: bool) -> Parsed needs { std.sys.Random } {
+    let content_type = req.header("Content-Type") ?? ""
+    let body: [u8] = req.body_bytes()
+    if nullable && body.len() == 0 { return .Nothing }
+    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
+    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
+    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
+    let src = body[skipped..body.len()]
+    if nullable && is_null(src) { return .Nothing }
+    if src.len() == 0 || is_null(src) {
+        return .Refused(validation([("", "A non-empty request body is required."), (param.clone(), "The $param field is required.")]))
+    }
+    match move try bind_dto(src, "$DTO_NAMES$dto", properties) {
+        .Ok(found) => .Values(move found),
+        .Err(why) => .Refused(validation([(param.clone(), "The $param field is required."), (why.path.clone(), why.message.clone())])),
+    }
+}
+
+priv fn bind_dto(src: [u8], type_of: str, properties: [Property]) -> Vec<Got> fails { Rejection } {
+    let open = skip_space(src, 0)
+    if open >= src.len() { fail rejection(src, "$$", fault(NO_TOKENS, open)) }
+    if src[open] != '{' {
+        let end = placed(try token_end(src, open), src, "$$")?
+        fail no_conversion(src, "$$", type_of, end)
+    }
+    let (values, end) = bind_properties(src, open, type_of, properties, "$$")?
+    let rest = skip_space(src, end)
+    if rest < src.len() { fail rejection(src, "$$", fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
+    values
+}
+
+priv fn no_conversion(src: [u8], path: str, type_of: str, at: u64) -> Rejection {
+    rejection(src, path, fault("The JSON value could not be converted to $type_of.", at))
+}
+
+/// The object that starts at `open`, and where it ends.
+priv fn bind_properties(src: [u8], open: u64, type_of: str, properties: [Property], path: str) -> (Vec<Got>, u64) fails { Rejection } {
+    let values: Vec<Got> = []
+    for _ in 0..properties.len() { values.push(.Missing) }
+    let at = skip_space(src, open + 1)
+    let end = at + 1
+    if byte_at(src, at) != '}' {
+        loop (item: u64 = at) {
+            let name_at = placed(try property_start(src, item), src, path)?
+            let name_end = placed(try string_end(src, name_at), src, path)?
+            let colon = placed(try colon_end(src, name_end), src, path)?
+            let name = match text_of(src, name_at, name_end) {
+                .Some(read) => move read,
+                .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
+                    fail no_conversion(src, path, type_of, colon)
+                } else {
+                    ""
+                },
+            }
+            let property = path_in(path, name)
+            let start = placed(try value_start(src, colon), src, property)?
+            let found: Option<u64> = .None
+            for i in 0..properties.len() {
+                if properties[i].name.eq_ignore_ascii_case(name) { found = .Some(i) }
+            }
+            let after = match found {
+                .None => placed(try value_end(src, start, 1), src, property)?,
+                .Some(i) => {
+                    let (value, after) = bind_shape(src, start, properties[i].shape, property)?
+                    values[i] = move value
+                    after
+                },
+            }
+            let (more, next) = placed(try next_item(src, after, '}'), src, path)?
+            if !more {
+                end = next
+                break
+            }
+            continue(next)
+        }
+    }
+    let missing: Vec<str> = []
+    for i in 0..properties.len() {
+        if properties[i].required && values[i] is .Missing { missing.push("'${properties[i].name}'") }
+    }
+    if !missing.is_empty() {
+        let message = "JSON deserialization for type '$type_of' was missing required properties including: ${std.text.join(missing, ", ")}."
+        fail Rejection { path: path.clone(), message }
+    }
+    (move values, end)
+}
+
+priv fn shape_type(shape: Shape) -> str {
+    let name = match shape {
+        .Text => "System.String",
+        .Int => "System.Int32",
+        .Flag => "System.Boolean",
+        .AgeRating => AGE_RATING,
+        .Provider => IDENTITY_PROVIDER,
+        .Texts => "System.Collections.Generic.IList`1[System.String]",
+        .Ints => "System.Collections.Generic.IList`1[System.Int32]",
+        .AgeRestriction => AGE_DTO,
+    }
+    name.clone()
+}
+
+priv fn bind_shape(src: [u8], from: u64, shape: Shape, path: str) -> (Got, u64) fails { Rejection } {
+    let first = src[from]
+    let nullable = match shape {
+        .Text | .Texts | .Ints | .AgeRestriction => true,
+        _ => false,
+    }
+    if first == 'n' && nullable { return (.Null, placed(try word_end(src, from, "null"), src, path)?) }
+    let wrong = shape_type(shape)
+    match shape {
+        .Text => {
+            let (text, end) = dto_text(src, from, wrong, path)?
+            (.Words(move text), end)
+        },
+        .Flag => {
+            if first != 't' && first != 'f' { fail no_conversion(src, path, wrong, placed(try token_end(src, from), src, path)?) }
+            (.Switch(first == 't'), placed(try scalar_end(src, from), src, path)?)
+        },
+        .Int | .AgeRating | .Provider => {
+            let (number, end) = dto_int(src, from, shape is .Int, wrong, path)?
+            (.Number(number), end)
+        },
+        .Texts | .Ints => dto_items(src, from, shape, path)?,
+        .AgeRestriction => {
+            if first != '{' { fail no_conversion(src, path, wrong, placed(try token_end(src, from), src, path)?) }
+            let properties: Vec<Property> = [demanded("ageRating", .AgeRating), demanded("includeUnknowns", .Flag)]
+            let (values, end) = bind_properties(src, from, wrong, properties.view_of(), path)?
+            (.Parts(move values), end)
+        },
+    }
+}
+
+priv fn dto_text(src: [u8], from: u64, type_of: str, path: str) -> (str, u64) fails { Rejection } {
+    if src[from] != '"' { fail no_conversion(src, path, type_of, placed(try token_end(src, from), src, path)?) }
+    let end = placed(try string_end(src, from), src, path)?
+    let .Some(text) = text_of(src, from, end) else { fail no_conversion(src, path, type_of, end) }
+    (move text, end)
+}
+
+priv fn dto_int(src: [u8], from: u64, quoted_allowed: bool, type_of: str, path: str) -> (i64, u64) fails { Rejection } {
+    let first = src[from]
+    let is_number = first == '-' || (first >= '0' && first <= '9')
+    if !is_number && !(first == '"' && quoted_allowed) { fail no_conversion(src, path, type_of, placed(try token_end(src, from), src, path)?) }
+    let end = placed(try scalar_end(src, from), src, path)?
+    let written = if first == '"' {
+        let .Some(inside) = text_of(src, from, end) else { fail no_conversion(src, path, type_of, end) }
+        move inside
+    } else {
+        std.text.from_utf8_lossy(src[from..end])
+    }
+    let .Some(number) = int32(written) else { fail no_conversion(src, path, type_of, end) }
+    (number, end)
+}
+
+/// A list of texts or of numbers. A `null` among the texts stands as an empty one.
+priv fn dto_items(src: [u8], from: u64, shape: Shape, path: str) -> (Got, u64) fails { Rejection } {
+    if src[from] != '[' { fail no_conversion(src, path, shape_type(shape), placed(try token_end(src, from), src, path)?) }
+    let texts: Vec<str> = []
+    let numbers: Vec<i64> = []
+    let at = skip_space(src, from + 1)
+    let end = at + 1
+    if byte_at(src, at) != ']' {
+        loop (start: u64 = at) {
+            let place = "$path[${texts.len() + numbers.len()}]"
+            if start >= src.len() { fail rejection(src, place, fault(UNFINISHED, start)) }
+            let after = if shape is .Ints {
+                let (number, after) = dto_int(src, start, true, shape_type(.Int), place)?
+                numbers.push(number)
+                after
+            } else if src[start] == 'n' {
+                texts.push("")
+                placed(try word_end(src, start, "null"), src, place)?
+            } else {
+                let (text, after) = dto_text(src, start, shape_type(.Text), place)?
+                texts.push(move text)
+                after
+            }
+            let (more, next) = placed(try next_item(src, after, ']'), src, place)?
+            if !more {
+                end = next
+                break
+            }
+            continue(next)
+        }
+    }
+    let value: Got = if shape is .Ints { .Numbers(move numbers) } else { .WordList(move texts) }
+    (move value, end)
+}
