@@ -1,0 +1,548 @@
+[
+ {
+  "name": "register",
+  "method": "POST",
+  "path": "/api/account/register",
+  "body": {
+   "username": "admin",
+   "email": "admin@example.org",
+   "password": "Password1!"
+  },
+  "save": {
+   "admin": "token"
+  },
+  "ignore": [
+   "preferences"
+  ]
+ },
+ {
+  "name": "invite without a token",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "a@b.co",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  }
+ },
+ {
+  "name": "invite",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "  Bob@Example.org ",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  },
+  "save": {
+   "bob": "emailLink~token=([^&]*)"
+  }
+ },
+ {
+  "name": "invite twice",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "bob@example.ORG",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite the admin",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "Admin@example.org",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite an existing name",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "admin",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite a bad name",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "bad name!@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: empty",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": "",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: null",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": "null",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: array",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": "[]",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: e-mail is a number",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": "{\"email\":5}",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: no e-mail",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": null,
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: blank e-mail and bad age",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "  ",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": 99,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: no roles",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z"
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: null roles",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": null,
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: null age",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": null
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: age lacks a property",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": 1
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: age lacks both",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {}
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: age rating as text",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": "8",
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: unknowns as text",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": 1,
+    "includeUnknowns": "true"
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: age is text",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [],
+   "ageRestriction": "x"
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: roles is text",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": "Login",
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: a role is a number",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    5
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: a library is a fraction",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [
+    1.5
+   ],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: a library is null",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "x@y.z",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [
+    null
+   ],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: trailing comma",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": "{\"email\":\"r@y.z\",}",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite: libraries as text, no e-mail address",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "plainname",
+   "roles": [
+    "Login",
+    "Change Password"
+   ],
+   "libraries": [
+    "1"
+   ],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=2",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url with base",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=2&withBaseUrl=TRUE",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url: the admin",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url: nobody",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=99",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url: no id",
+  "method": "GET",
+  "path": "/api/account/invite-url",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url: bad id and flag",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=abc&withBaseUrl=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite-url without a token",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=2"
+ }
+]

@@ -107,7 +107,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 6.5 Límite de edad
 - [ ] 6.6 Cambiar nombre y correo
 - [ ] 6.7 Cambiar contraseña
-- [ ] 6.8 Invitar y ver el enlace
+- [x] 6.8 Invitar y ver el enlace
 - [ ] 6.9 Confirmar invitación y cambio de correo
 - [ ] 6.10 Contraseña olvidada
 - [ ] 6.11 Reenviar confirmación y resto de rutas

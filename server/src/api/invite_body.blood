@@ -1,0 +1,210 @@
+/// The body of `invite`, bound as ASP.NET binds `InviteUserDto`.
+namespace kavita.api
+
+priv const INVITE_DTO: str = "Kavita.Models.DTOs.Account.InviteUserDto"
+priv const AGE_DTO: str = "Kavita.Models.DTOs.Account.AgeRestrictionDto"
+priv const AGE_RATING: str = "Kavita.Models.Entities.Enums.AgeRating"
+priv const TEXT_TYPE_NAME: str = "System.String"
+priv const INT_TYPE_NAME: str = "System.Int32"
+
+/// What a body says. A missing or `null` property is `.None`; the lists' `null` roles are left
+/// out, as no role has that name.
+pub struct InviteBody {
+    pub email: Option<str>,
+    pub roles: Option<Vec<str>>,
+    pub libraries: Vec<i64>,
+    /// The age rating and whether unknowns are included.
+    pub age: Option<(i64, bool)>,
+}
+
+pub enum InviteRead {
+    Body(InviteBody),
+    Refused(http.Response),
+}
+
+pub fn read_invite(req: http.Request) -> InviteRead needs { std.sys.Random } {
+    let content_type = req.header("Content-Type") ?? ""
+    if !is_json_type(content_type) { return .Refused(unsupported_media_type()) }
+    let body: [u8] = req.body_bytes()
+    if body.len() > 0 && !is_utf8(content_type) { return .Refused(unsupported_media_type()) }
+    let skipped: u64 = if body.len() >= 3 && body[0] == 0xefu8 && body[1] == 0xbbu8 && body[2] == 0xbfu8 { 3 } else { 0 }
+    let src = body[skipped..body.len()]
+    if src.len() == 0 || is_null(src) {
+        return .Refused(validation([("", "A non-empty request body is required."), ("dto", "The dto field is required.")]))
+    }
+    match move try bind_invite(src) {
+        .Ok(found) => .Body(move found),
+        .Err(why) => .Refused(validation([("dto", "The dto field is required."), (why.path.clone(), why.message.clone())])),
+    }
+}
+
+priv fn cannot(src: [u8], path: str, type_name: str, at: u64) -> Rejection {
+    rejection(src, path, fault("The JSON value could not be converted to $type_name.", at))
+}
+
+/// Refuses a value of the wrong kind, where the original stops reading it.
+priv fn wrong_kind(src: [u8], from: u64, path: str, type_name: str) -> Rejection fails { Rejection } {
+    cannot(src, path, type_name, placed(try token_end(src, from), src, path)?)
+}
+
+/// The name of the property at `item`, and where its value starts.
+priv fn property(src: [u8], item: u64, path: str, dto: str) -> (str, u64) fails { Rejection } {
+    let name_at = placed(try property_start(src, item), src, path)?
+    let name_end = placed(try string_end(src, name_at), src, path)?
+    let colon = placed(try colon_end(src, name_end), src, path)?
+    let name = match text_of(src, name_at, name_end) {
+        .Some(read) => read,
+        .None => if (try std.text.from_utf8_slice(src[name_at..name_end])).is_ok() {
+            fail cannot(src, path, dto, colon)
+        } else {
+            ""
+        },
+    }
+    let start = placed(try value_start(src, colon), src, path_in(path, name))?
+    (move name, start)
+}
+
+priv fn bind_invite(src: [u8]) -> InviteBody fails { Rejection } {
+    let open = skip_space(src, 0)
+    if open >= src.len() { fail rejection(src, "$$", fault(NO_TOKENS, open)) }
+    if src[open] != '{' { fail wrong_kind(src, open, "$$", INVITE_DTO)? }
+    let body = InviteBody { email: .None, roles: .None, libraries: [], age: .None }
+    let at = skip_space(src, open + 1)
+    let end = at + 1
+    if byte_at(src, at) != '}' {
+        loop (item: u64 = at) {
+            let (name, start) = property(src, item, "$$", INVITE_DTO)?
+            let path = path_in("$$", name)
+            let after = if name.eq_ignore_ascii_case("email") {
+                let (email, after) = bind_text(src, start, path)?
+                body.email = move email
+                after
+            } else if name.eq_ignore_ascii_case("roles") {
+                let (roles, after) = bind_roles(src, start, path)?
+                body.roles = move roles
+                after
+            } else if name.eq_ignore_ascii_case("libraries") {
+                let (libraries, after) = bind_libraries(src, start, path)?
+                body.libraries = move libraries
+                after
+            } else if name.eq_ignore_ascii_case("ageRestriction") {
+                let (age, after) = bind_age(src, start, path)?
+                body.age = age
+                after
+            } else {
+                placed(try value_end(src, start, 1), src, path)?
+            }
+            let (more, next) = placed(try next_item(src, after, '}'), src, "$$")?
+            if !more {
+                end = next
+                break
+            }
+            continue(next)
+        }
+    }
+    let rest = skip_space(src, end)
+    if rest < src.len() { fail rejection(src, "$$", fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
+    body
+}
+
+priv fn bind_text(src: [u8], from: u64, path: str) -> (Option<str>, u64) fails { Rejection } {
+    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
+    if src[from] != '"' { fail wrong_kind(src, from, path, TEXT_TYPE_NAME)? }
+    let end = placed(try string_end(src, from), src, path)?
+    let .Some(text) = text_of(src, from, end) else { fail cannot(src, path, TEXT_TYPE_NAME, end) }
+    (.Some(move text), end)
+}
+
+/// Where each item of the array at `from` starts is `item`'s to read; it says where it ends.
+priv fn bind_array<E>(src: [u8], from: u64, path: str, item: (u64, str) -> u64 fails E) -> u64 fails { Rejection, E } {
+    let at = skip_space(src, from + 1)
+    if byte_at(src, at) == ']' { return at + 1 }
+    loop (start: u64 = at, index: u64 = 0) {
+        let place = "$path[$index]"
+        if start >= src.len() { fail rejection(src, place, fault(UNFINISHED, start)) }
+        let after = item(start, place)?
+        let (more, next) = placed(try next_item(src, after, ']'), src, "$path[${index + 1}]")?
+        if !more { return next }
+        continue(next, index + 1)
+    }
+}
+
+priv fn bind_roles(src: [u8], from: u64, path: str) -> (Option<Vec<str>>, u64) fails { Rejection } {
+    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
+    if src[from] != '[' { fail wrong_kind(src, from, path, "System.Collections.Generic.ICollection`1[System.String]")? }
+    let roles: Vec<str> = []
+    let end = bind_array<Rejection>(src, from, path) { start, place =>
+        let (role, after) = bind_text(src, start, place)?
+        if role is .Some(name) { roles.push(name.clone()) }
+        after
+    }?
+    (.Some(move roles), end)
+}
+
+/// A number, or a string that holds one.
+priv fn bind_int(src: [u8], from: u64, path: str, type_name: str, quoted_too: bool) -> (i64, u64) fails { Rejection } {
+    let first = src[from]
+    let is_number = first == '-' || (first >= '0' && first <= '9')
+    if !is_number && !(first == '"' && quoted_too) { fail wrong_kind(src, from, path, type_name)? }
+    let end = placed(try scalar_end(src, from), src, path)?
+    let text = if first == '"' {
+        text_of(src, from, end) ?? ""
+    } else {
+        std.text.from_utf8_lossy(src[from..end])
+    }
+    let .Some(number) = int32(text) else { fail cannot(src, path, type_name, end) }
+    (number, end)
+}
+
+priv fn bind_libraries(src: [u8], from: u64, path: str) -> (Vec<i64>, u64) fails { Rejection } {
+    let libraries: Vec<i64> = []
+    if src[from] == 'n' { return (move libraries, placed(try word_end(src, from, "null"), src, path)?) }
+    if src[from] != '[' { fail wrong_kind(src, from, path, "System.Collections.Generic.IList`1[System.Int32]")? }
+    let end = bind_array<Rejection>(src, from, path) { start, place =>
+        let (id, after) = bind_int(src, start, place, INT_TYPE_NAME, true)?
+        libraries.push(id)
+        after
+    }?
+    (move libraries, end)
+}
+
+/// Both of its properties are required.
+priv fn bind_age(src: [u8], from: u64, path: str) -> (Option<(i64, bool)>, u64) fails { Rejection } {
+    if src[from] == 'n' { return (.None, placed(try word_end(src, from, "null"), src, path)?) }
+    if src[from] != '{' { fail wrong_kind(src, from, path, AGE_DTO)? }
+    let rating: Option<i64> = .None
+    let unknowns: Option<bool> = .None
+    let at = skip_space(src, from + 1)
+    let end = at + 1
+    if byte_at(src, at) != '}' {
+        loop (item: u64 = at) {
+            let (name, start) = property(src, item, path, AGE_DTO)?
+            let place = path_in(path, name)
+            let after = if name.eq_ignore_ascii_case("ageRating") {
+                let (value, after) = bind_int(src, start, place, AGE_RATING, false)?
+                rating = .Some(value)
+                after
+            } else if name.eq_ignore_ascii_case("includeUnknowns") {
+                if src[start] != 't' && src[start] != 'f' { fail wrong_kind(src, start, place, "System.Boolean")? }
+                unknowns = .Some(src[start] == 't')
+                placed(try scalar_end(src, start), src, place)?
+            } else {
+                placed(try value_end(src, start, 2), src, place)?
+            }
+            let (more, next) = placed(try next_item(src, after, '}'), src, path)?
+            if !more {
+                end = next
+                break
+            }
+            continue(next)
+        }
+    }
+    let missing: Vec<str> = []
+    if rating.is_none() { missing.push("'ageRating'") }
+    if unknowns.is_none() { missing.push("'includeUnknowns'") }
+    if !missing.is_empty() {
+        let message = "JSON deserialization for type '$AGE_DTO' was missing required properties including: ${std.text.join(missing, ", ")}."
+        fail Rejection { path: path.clone(), message }
+    }
+    (.Some((rating ?? -1, unknowns ?? false)), end)
+}

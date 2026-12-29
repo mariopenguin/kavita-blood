@@ -36,6 +36,8 @@ pub enum Action {
     DeleteAuthKey,
     GetPreferences,
     UpdatePreferences,
+    Invite,
+    InviteUrl,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -84,6 +86,8 @@ pub fn route_table() -> Vec<Route> {
         route(.Delete, "/api/account/auth-key", .NotReadOnly, .DeleteAuthKey),
         route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
         route(.Post, "/api/users/update-preferences", .NotReadOnly, .UpdatePreferences),
+        route(.Post, "/api/account/invite", .Admin, .Invite),
+        route(.Get, "/api/account/invite-url", .Admin, .InviteUrl),
     ]
 }
 
@@ -195,6 +199,8 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .DeleteAuthKey => delete_key_answer(req, caller_id(caller)?)?,
             .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
             .UpdatePreferences => update_preferences_answer(req, caller_id(caller)?)?,
+            .Invite => invite_answer(req, caller_id(caller)?)?,
+            .InviteUrl => invite_url_answer(req, caller_id(caller)?)?,
         }
     } catch {
         Failed { what } => {
