@@ -223,34 +223,59 @@ priv fn takes_null(kind: Kind) -> bool {
     }
 }
 
-/// Why the body cannot be bound: the path below the value being read, what is wrong, and
+/// Why a body cannot be bound, for the DTOs of the account routes: the JSON path and the
+/// message.
+priv struct Rejection {
+    path: str,
+    message: str,
+}
+
+priv fn rejection(src: [u8], path: str, why: JsonFault) -> Rejection {
+    let message = "${why.message} Path: $path | LineNumber: ${line_of(src, why.at)} | BytePositionInLine: ${column_of(src, why.at)}."
+    Rejection { path: path.clone(), message }
+}
+
+/// A result of the JSON walk, reported under `path`.
+priv fn placed<T>(move found: Result<T, JsonFault>, src: [u8], path: str) -> T fails { Rejection } {
+    match move found {
+        .Ok(value) => value,
+        .Err(why) => fail rejection(src, path, why),
+    }
+}
+
+/// The path of a property of the object at `path`.
+priv fn path_in(path: str, name: str) -> str {
+    "$path${property_segment(name)}"
+}
+
+/// Why these preferences cannot be bound: the path below the value being read, what is wrong, and
 /// where, unless the original gives no place. The whole path is put together on the way out,
 /// so that a body that is read writes none.
-priv struct Rejection {
+priv struct Unread {
     tail: str,
     message: str,
     at: Option<u64>,
 }
 
-priv fn rejection(why: JsonFault) -> Rejection {
-    Rejection { tail: "", message: why.message.clone(), at: .Some(why.at) }
+priv fn unread(why: JsonFault) -> Unread {
+    Unread { tail: "", message: why.message.clone(), at: .Some(why.at) }
 }
 
 /// The rejection as seen from the value around it, which holds it at `segment`.
-priv fn under(move why: Rejection, segment: str) -> Rejection {
-    Rejection { tail: "$segment${why.tail}", message: why.message.clone(), at: why.at }
+priv fn under(move why: Unread, segment: str) -> Unread {
+    Unread { tail: "$segment${why.tail}", message: why.message.clone(), at: why.at }
 }
 
 /// A result of the JSON walk.
-priv fn placed<T>(move found: Result<T, JsonFault>) -> T fails { Rejection } {
+priv fn walked<T>(move found: Result<T, JsonFault>) -> T fails { Unread } {
     match move found {
         .Ok(value) => value,
-        .Err(why) => fail rejection(why),
+        .Err(why) => fail unread(why),
     }
 }
 
-priv fn unconvertible(kind: Kind, at: u64) -> Rejection {
-    rejection(fault("The JSON value could not be converted to ${type_name(kind)}.", at))
+priv fn unconvertible(kind: Kind, at: u64) -> Unread {
+    unread(fault("The JSON value could not be converted to ${type_name(kind)}.", at))
 }
 
 /// The segment of a property in a path.
@@ -289,37 +314,37 @@ pub fn read_preferences(schema: Schema, req: http.Request) -> Read needs { std.s
 }
 
 /// The values of the root object's properties.
-priv fn bind(schema: Schema, src: [u8]) -> Value needs { std.sys.Random } fails { Rejection } {
+priv fn bind(schema: Schema, src: [u8]) -> Value needs { std.sys.Random } fails { Unread } {
     let open = skip_space(src, 0)
-    if open >= src.len() { fail rejection(fault(NO_TOKENS, open)) }
+    if open >= src.len() { fail unread(fault(NO_TOKENS, open)) }
     if src[open] != '{' {
-        let end = placed(try token_end(src, open))?
+        let end = walked(try token_end(src, open))?
         fail unconvertible(.Root, end)
     }
     let (value, end) = bind_value(schema, src, open, .Root, 0)?
     let rest = skip_space(src, end)
-    if rest < src.len() { fail rejection(fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
+    if rest < src.len() { fail unread(fault("${quoted(src[rest])} is invalid after a single JSON value. Expected end of data.", rest)) }
     value
 }
 
 /// The value that starts at `from`, and where it ends. `depth` containers are open around it.
-priv fn bind_value(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Rejection } {
+priv fn bind_value(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Unread } {
     let first = src[from]
     if first == 'n' && takes_null(kind) {
-        return (.Null, placed(try word_end(src, from, "null"))?)
+        return (.Null, walked(try word_end(src, from, "null"))?)
     }
     match kind {
         .Root | .Theme | .Slot | .Color | .KeyBind | .Social | .Opds | .Kobo => bind_object(schema, src, from, kind, depth)?,
         .KeyBinds => bind_dict(schema, src, from, depth)?,
         .Slots | .KeyList | .Texts | .SocialIds | .KoboIds => bind_list(schema, src, from, kind, depth)?,
         .Flag => {
-            if first != 't' && first != 'f' { fail unconvertible(kind, placed(try token_end(src, from))?) }
-            let end = placed(try scalar_end(src, from))?
+            if first != 't' && first != 'f' { fail unconvertible(kind, walked(try token_end(src, from))?) }
+            let end = walked(try scalar_end(src, from))?
             (.Flag(first == 't'), end)
         },
         .Text => {
-            if first != '"' { fail unconvertible(kind, placed(try token_end(src, from))?) }
-            let end = placed(try string_end(src, from))?
+            if first != '"' { fail unconvertible(kind, walked(try token_end(src, from))?) }
+            let end = walked(try string_end(src, from))?
             let .Some(text) = text_of(src, from, end) else { fail unconvertible(kind, end) }
             (.Text(move text), end)
         },
@@ -328,7 +353,7 @@ priv fn bind_value(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64)
 }
 
 /// A number, or for `int` and `float` also a string holding one, as ASP.NET reads them.
-priv fn bind_number(src: [u8], from: u64, kind: Kind) -> (Value, u64) fails { Rejection } {
+priv fn bind_number(src: [u8], from: u64, kind: Kind) -> (Value, u64) fails { Unread } {
     let first = src[from]
     let quoted_allowed = match kind {
         .Int | .Float => true,
@@ -336,9 +361,9 @@ priv fn bind_number(src: [u8], from: u64, kind: Kind) -> (Value, u64) fails { Re
     }
     let is_number = first == '-' || (first >= '0' && first <= '9')
     if !is_number && !(first == '"' && quoted_allowed) {
-        fail unconvertible(kind, placed(try token_end(src, from))?)
+        fail unconvertible(kind, walked(try token_end(src, from))?)
     }
-    let end = placed(try scalar_end(src, from))?
+    let end = walked(try scalar_end(src, from))?
     let text = if first == '"' {
         let .Some(inside) = text_of(src, from, end) else { fail unconvertible(kind, end) }
         inside
@@ -450,8 +475,8 @@ priv const FLOAT_OVERFLOW: f64 = 3.4028235677973366e38
 /// Marks a `float` that is infinite or not a number: the original fails on writing it.
 priv const UNWRITABLE: str = "unwritable"
 
-priv fn bind_object(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Rejection } {
-    if src[from] != '{' { fail unconvertible(kind, placed(try token_end(src, from))?) }
+priv fn bind_object(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Unread } {
+    if src[from] != '{' { fail unconvertible(kind, walked(try token_end(src, from))?) }
     let t = table_of(kind)
     let count = schema.tables[t].len()
     let values: Vec<Value> = Vec.with_capacity(count)
@@ -469,7 +494,7 @@ priv fn bind_object(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64
             let after = bind_property(schema, src, colon, found, t, depth, mut values, mut seen) catch {
                 e => fail under(move e, property_segment(name)),
             }
-            let (more, next) = placed(try next_item(src, after, '}'))?
+            let (more, next) = walked(try next_item(src, after, '}'))?
             if !more {
                 end = next
                 break
@@ -483,16 +508,16 @@ priv fn bind_object(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64
     }
     if !missing.is_empty() {
         let message = "JSON deserialization for type '${type_name(kind)}' was missing required properties including: ${std.text.join(missing, ", ")}."
-        fail Rejection { tail: "", message, at: .None }
+        fail Unread { tail: "", message, at: .None }
     }
     (.Object(move values), end)
 }
 
 /// Reads the value after the colon into the property `found`, or past it, and says where it
 /// ends.
-priv fn bind_property(schema: Schema, src: [u8], colon: u64, found: Option<u64>, t: u64, depth: u64, mut values: Vec<Value>, mut seen: Vec<bool>) -> u64 needs { std.sys.Random } fails { Rejection } {
-    let start = placed(try value_start(src, colon))?
-    let .Some(i) = found else { return placed(try value_end(src, start, depth + 1))? }
+priv fn bind_property(schema: Schema, src: [u8], colon: u64, found: Option<u64>, t: u64, depth: u64, mut values: Vec<Value>, mut seen: Vec<bool>) -> u64 needs { std.sys.Random } fails { Unread } {
+    let start = walked(try value_start(src, colon))?
+    let .Some(i) = found else { return walked(try value_end(src, start, depth + 1))? }
     let (value, after) = bind_value(schema, src, start, schema.tables[t][i].kind, depth + 1)?
     values[i] = move value
     seen[i] = true
@@ -500,10 +525,10 @@ priv fn bind_property(schema: Schema, src: [u8], colon: u64, found: Option<u64>,
 }
 
 /// The name of the property at `item`, and where its colon ends.
-priv fn bind_name(src: [u8], item: u64, kind: Kind) -> (str, u64) fails { Rejection } {
-    let name_at = placed(try property_start(src, item))?
-    let name_end = placed(try string_end(src, name_at))?
-    let colon = placed(try colon_end(src, name_end))?
+priv fn bind_name(src: [u8], item: u64, kind: Kind) -> (str, u64) fails { Unread } {
+    let name_at = walked(try property_start(src, item))?
+    let name_end = walked(try string_end(src, name_at))?
+    let colon = walked(try colon_end(src, name_end))?
     match text_of(src, name_at, name_end) {
         .Some(name) => (move name, colon),
         // As in `object_fields`: bytes that are not UTF-8 name no property, a lone surrogate
@@ -516,18 +541,18 @@ priv fn bind_name(src: [u8], item: u64, kind: Kind) -> (str, u64) fails { Reject
     }
 }
 
-priv fn bind_list(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Rejection } {
-    if src[from] != '[' { fail unconvertible(kind, placed(try token_end(src, from))?) }
+priv fn bind_list(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Unread } {
+    if src[from] != '[' { fail unconvertible(kind, walked(try token_end(src, from))?) }
     let items: Vec<Value> = []
     let at = skip_space(src, from + 1)
     if byte_at(src, at) == ']' { return (.List(move items), at + 1) }
     loop (start: u64 = at) {
-        if start >= src.len() { fail under(rejection(fault(UNFINISHED, start)), "[${items.len()}]") }
+        if start >= src.len() { fail under(unread(fault(UNFINISHED, start)), "[${items.len()}]") }
         let (value, after) = bind_value(schema, src, start, item_kind(kind), depth + 1) catch {
             e => fail under(move e, "[${items.len()}]"),
         }
         items.push(move value)
-        let (more, next) = placed(try next_item(src, after, ']')) catch {
+        let (more, next) = walked(try next_item(src, after, ']')) catch {
             e => fail under(move e, "[${items.len()}]"),
         }
         if !more { return (.List(move items), next) }
@@ -537,14 +562,14 @@ priv fn bind_list(schema: Schema, src: [u8], from: u64, kind: Kind, depth: u64) 
 
 /// The key binds by target. A target named again keeps its place and takes the new list; a
 /// body can name a great many, so each is found by its name.
-priv fn bind_dict(schema: Schema, src: [u8], from: u64, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Rejection } {
-    if src[from] != '{' { fail unconvertible(.KeyBinds, placed(try token_end(src, from))?) }
+priv fn bind_dict(schema: Schema, src: [u8], from: u64, depth: u64) -> (Value, u64) needs { std.sys.Random } fails { Unread } {
+    if src[from] != '{' { fail unconvertible(.KeyBinds, walked(try token_end(src, from))?) }
     let entries: Vec<(str, Value)> = []
     let at = skip_space(src, from + 1)
     if byte_at(src, at) == '}' { return (.Dict(move entries), at + 1) }
     // The keys are the client's, so the map's hashes must not be guessable.
     let places = std.SecureMap.new<str, u64>() catch {
-        _ => fail Rejection { tail: "", message: "No random bytes.", at: .None },
+        _ => fail Unread { tail: "", message: "No random bytes.", at: .None },
     }
     loop (item: u64 = at) {
         let (name, colon) = bind_name(src, item, .KeyBinds)?
@@ -558,16 +583,16 @@ priv fn bind_dict(schema: Schema, src: [u8], from: u64, depth: u64) -> (Value, u
                 entries.push((move target, move value))
             },
         }
-        let (more, next) = placed(try next_item(src, after, '}'))?
+        let (more, next) = walked(try next_item(src, after, '}'))?
         if !more { return (.Dict(move entries), next) }
         continue(next)
     }
 }
 
 /// One entry of the key binds: the target's kept name, its list, and where that ends.
-priv fn bind_entry(schema: Schema, src: [u8], name: str, colon: u64, depth: u64) -> (str, Value, u64) needs { std.sys.Random } fails { Rejection } {
-    let .Some(target) = key_target(name) else { fail rejection(fault("The JSON value could not be converted to Kavita.Models.Entities.Enums.UserPreferences.KeyBindTarget.", colon)) }
-    let start = placed(try value_start(src, colon))?
+priv fn bind_entry(schema: Schema, src: [u8], name: str, colon: u64, depth: u64) -> (str, Value, u64) needs { std.sys.Random } fails { Unread } {
+    let .Some(target) = key_target(name) else { fail unread(fault("The JSON value could not be converted to Kavita.Models.Entities.Enums.UserPreferences.KeyBindTarget.", colon)) }
+    let start = walked(try value_start(src, colon))?
     let (value, after) = bind_value(schema, src, start, .KeyList, depth + 1)?
     (move target, move value, after)
 }
