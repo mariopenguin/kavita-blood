@@ -1,0 +1,53 @@
+namespace kavita.auth
+
+priv const KEY: str = "super secret unguessable key that is longer because we require it"
+priv const MADE: i64 = 1_798_472_624
+priv const MONTH: i64 = 2_592_000
+priv const SESSION: str = "abcdefghijklmnopqrstuvwxyzABCDEF"
+
+priv fn accepted(token: str) -> bool {
+    read_refresh_token(token, "STAMP", KEY, MADE) is .Some(_)
+}
+
+priv fn joined(parts: Vec<str>, at: u64, value: str) -> str {
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        out.push(if i == at { value.clone() } else { parts[i].clone() })
+    }
+    std.text.join(out, ".")
+}
+
+test "a refresh token says whose session it is, for thirty days" {
+    provide { std.sys.Random.Live } {
+        let session = new_session()?
+        assert session.len() == 32 && session != new_session()?
+        let token = refresh_token(session, 7, 3, "STAMP", KEY, MADE)
+        assert token.starts_with("$session.7.3.$MADE.")
+        let .Some(claims) = read_refresh_token(token, "STAMP", KEY, MADE + MONTH) else { fail std.os.Errno { code: 0 } }
+        assert claims.session == session && claims.generation == 7 && claims.user_id == 3
+        assert read_refresh_token(token, "STAMP", KEY, MADE + MONTH + 1) is .None
+        let last = refresh_token(session, std.i64.MAX, 3, "STAMP", KEY, MADE)
+        assert accepted(last)
+    }
+}
+
+test "a refresh token changed in any field, or of another stamp or key, is refused" {
+    let token = refresh_token(SESSION, 1, 3, "STAMP", KEY, MADE)
+    assert accepted(token)
+    assert read_refresh_token(token, "OTHER", KEY, MADE) is .None
+    assert read_refresh_token(token, "", KEY, MADE) is .None
+    assert read_refresh_token(token, "STAMP", "${KEY}x", MADE) is .None
+    let parts = token.split(".")
+    let changed: Vec<str> = ["x", "0", "4", "1798472625", parts[4].replace("=", "")]
+    for i in 0..5 {
+        assert !accepted(joined(parts, i, changed[i]))
+    }
+    assert !accepted("$token.") && !accepted(".$token") && !accepted("${token}x")
+}
+
+test "no hostile text is a refresh token" {
+    let long = "é".repeat(500_000)
+    for token in ["", ".", "....", "é", "é.é.é.é.é", long, ".".repeat(10_000), "x".repeat(1_000_000), "$SESSION.99999999999999999999.3.$MADE.x"] {
+        assert !accepted(token)
+    }
+}
