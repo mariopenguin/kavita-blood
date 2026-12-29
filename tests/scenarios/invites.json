@@ -544,5 +544,349 @@
   "name": "invite-url without a token",
   "method": "GET",
   "path": "/api/account/invite-url?userId=2"
+ },
+ {
+  "name": "confirm: empty body",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": "",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "confirm: nothing set",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {}
+ },
+ {
+  "name": "confirm: null",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": "null",
+  "headers": {
+   "Content-Type": "application/json"
+  }
+ },
+ {
+  "name": "confirm: blank and short",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "a@b.c",
+   "token": " ",
+   "password": "123",
+   "username": ""
+  }
+ },
+ {
+  "name": "confirm: unknown address",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "nobody@y.z",
+   "token": "x",
+   "password": "Passw0rd!",
+   "username": "bob"
+  }
+ },
+ {
+  "name": "confirm: wrong token",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "bob@example.org",
+   "token": "x",
+   "password": "Passw0rd!",
+   "username": "bob"
+  }
+ },
+ {
+  "name": "confirm: confirmed account",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "admin@example.org",
+   "token": "{bob}",
+   "password": "Passw0rd!",
+   "username": "admin"
+  }
+ },
+ {
+  "name": "confirm: taken name",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "bob@example.org",
+   "token": "{bob}",
+   "password": "Passw0rd!",
+   "username": "admin"
+  }
+ },
+ {
+  "name": "confirm: bad name",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "bob@example.org",
+   "token": "{bob}",
+   "password": "Passw0rd!",
+   "username": "b d"
+  }
+ },
+ {
+  "name": "confirm update: nothing set",
+  "method": "POST",
+  "path": "/api/account/confirm-email-update",
+  "body": {}
+ },
+ {
+  "name": "confirm update: unknown link",
+  "method": "POST",
+  "path": "/api/account/confirm-email-update",
+  "body": {
+   "email": "n@y.z",
+   "token": "x"
+  }
+ },
+ {
+  "name": "resend",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email?userId=2",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  },
+  "save": {
+   "bob": "emailLink~token=([^&]*)"
+  }
+ },
+ {
+  "name": "invite-url after resend",
+  "method": "GET",
+  "path": "/api/account/invite-url?userId=2&withBaseUrl=true",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "confirm",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "BOB@example.org",
+   "token": "{bob}",
+   "password": "Passw0rd!",
+   "username": "bob"
+  },
+  "ignore": [
+   "id",
+   "authKeys",
+   "preferences.theme.id"
+  ]
+ },
+ {
+  "name": "confirm twice",
+  "method": "POST",
+  "path": "/api/account/confirm-email",
+  "body": {
+   "email": "bob@example.org",
+   "token": "{bob}",
+   "password": "Passw0rd!",
+   "username": "bob"
+  }
+ },
+ {
+  "name": "sign in as the invited",
+  "method": "POST",
+  "path": "/api/account/login",
+  "body": {
+   "username": "bob",
+   "password": "Passw0rd!"
+  },
+  "ignore": [
+   "id",
+   "authKeys",
+   "preferences.theme.id"
+  ]
+ },
+ {
+  "name": "forgot: no address",
+  "method": "POST",
+  "path": "/api/account/forgot-password"
+ },
+ {
+  "name": "forgot: empty address",
+  "method": "POST",
+  "path": "/api/account/forgot-password?email="
+ },
+ {
+  "name": "forgot: unknown",
+  "method": "POST",
+  "path": "/api/account/forgot-password?email=nobody@y.z"
+ },
+ {
+  "name": "forgot: the admin",
+  "method": "POST",
+  "path": "/api/account/forgot-password?email=ADMIN@example.org"
+ },
+ {
+  "name": "forgot: may change password",
+  "method": "POST",
+  "path": "/api/account/forgot-password?email=bob@example.org"
+ },
+ {
+  "name": "invite a second",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "eve@y.z",
+   "roles": [
+    "Login"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": -1,
+    "includeUnknowns": true
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  },
+  "save": {
+   "old": "emailLink~token=([^&]*)"
+  }
+ },
+ {
+  "name": "forgot: pending without the role",
+  "method": "POST",
+  "path": "/api/account/forgot-password?email=eve@y.z"
+ },
+ {
+  "name": "reset: nothing set",
+  "method": "POST",
+  "path": "/api/account/confirm-password-reset",
+  "body": {}
+ },
+ {
+  "name": "reset: short password",
+  "method": "POST",
+  "path": "/api/account/confirm-password-reset",
+  "body": {
+   "email": "nobody@y.z",
+   "token": "x",
+   "password": "1"
+  }
+ },
+ {
+  "name": "reset: unknown",
+  "method": "POST",
+  "path": "/api/account/confirm-password-reset",
+  "body": {
+   "email": "nobody@y.z",
+   "token": "x",
+   "password": "Passw0rd!"
+  }
+ },
+ {
+  "name": "reset: wrong token",
+  "method": "POST",
+  "path": "/api/account/confirm-password-reset",
+  "body": {
+   "email": "admin@example.org",
+   "token": "x",
+   "password": "Passw0rd!"
+  }
+ },
+ {
+  "name": "reset: with an invitation link",
+  "method": "POST",
+  "path": "/api/account/confirm-password-reset",
+  "body": {
+   "email": "eve@y.z",
+   "token": "{old}",
+   "password": "Passw0rd!"
+  }
+ },
+ {
+  "name": "resend without a token",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email?userId=2"
+ },
+ {
+  "name": "resend: no id",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "resend: nobody",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email?userId=99",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "resend: bad id",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email?userId=x",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "resend: confirmed",
+  "method": "POST",
+  "path": "/api/account/resend-confirmation-email?userId=1",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
+ },
+ {
+  "name": "invite a third",
+  "method": "POST",
+  "path": "/api/account/invite",
+  "body": {
+   "email": "dan",
+   "roles": [
+    "Login"
+   ],
+   "libraries": [],
+   "ageRestriction": {
+    "ageRating": 8,
+    "includeUnknowns": false
+   }
+  },
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  },
+  "save": {
+   "dan": "emailLink~token=([^&]*)"
+  }
+ },
+ {
+  "name": "clear oidc link without a token",
+  "method": "POST",
+  "path": "/api/account/clear-oidc-link"
+ },
+ {
+  "name": "clear oidc link",
+  "method": "POST",
+  "path": "/api/account/clear-oidc-link",
+  "headers": {
+   "Authorization": "Bearer {admin}",
+   "Host": "books:5000"
+  }
  }
 ]

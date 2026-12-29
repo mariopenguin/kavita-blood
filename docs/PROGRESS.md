@@ -114,7 +114,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 6.8 Invitar y ver el enlace
 - [x] 6.9 Confirmar invitación y cambio de correo
 - [x] 6.10 Contraseña olvidada
-- [ ] 6.11 Reenviar confirmación y resto de rutas
+- [x] 6.11 Reenviar confirmación y resto de rutas
 - [ ] 6.12 Un usuario normal recibe un rechazo en cada ruta de administración
 - [ ] 6.13 Comparador
 - [ ] 6.14 Revisión, correcciones y `main`
