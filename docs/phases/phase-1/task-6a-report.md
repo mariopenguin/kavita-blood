@@ -21,3 +21,11 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
   `api/query.blood` (query parameters as ASP.NET binds them).
 - The original's projection fills only id, name, type, last scan and folders of each library; the rest are
   the defaults of its class. Roles come in the order they were given, not by role id.
+
+## 6.2 Profile and access
+- `profile-info`, `has-profile-shared`, `has-reading-progress`, `has-library-access`
+  (`api/users.blood`, `db/users_privacy.blood`).
+- As the original: a profile is told to its owner and, when shared, to others, admins included;
+  the refusal is an empty `400 text/plain`. A `userId` that is no number is a `500` there (with a
+  stack trace in the body) and an empty `500` here.
+- Concern: no test reads a page before asking `has-reading-progress`; its true answer is untested.
