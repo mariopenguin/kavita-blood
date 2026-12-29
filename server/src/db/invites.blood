@@ -141,3 +141,7 @@ pub fn oidc_manages_users() -> bool needs { sql.Db } fails { sql.Error, std.json
     let oidc: OidcUsers = std.json.decode(value)?
     oidc.sync_user_settings && !(oidc.authority ?? "").is_empty()
 }
+
+pub fn clear_oidc_id(user_id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE AspNetUsers SET OidcId = NULL, RowVersion = min(RowVersion, 9223372036854775000) + 1 WHERE Id = $user_id AND OidcId IS NOT NULL".exec()?
+}

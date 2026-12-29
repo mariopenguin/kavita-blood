@@ -74,3 +74,23 @@ values.
 - A configured mail server is ignored here too.
 - The original limits this route to one request in ten minutes in its code, but the running server
   did not enforce it; no limit here.
+
+## 6.11 Resend and unlink
+
+`api/resend.blood`. `resend-confirmation-email` is for a writing admin, `clear-oidc-link` for the
+caller alone. `confirm-password-reset` now runs on the password workers with `confirm-email` (both
+hash). A user who already has a password gets an e-mail change link, which cannot set one.
+
+`tests/scenarios/invites.json`: 70/70 answers equal to the original (6.8 to 6.11). Not comparable
+over HTTP, so covered by tests only: the success of `confirm-password-reset` (the original only logs
+the link) and of `confirm-email-update` (needs `update/email`, agent A's).
+
+- An invitation sent again voids the earlier link; the original leaves both good.
+- `invite-url` always names the `confirm-email` page, as the original; for a user whose stored link
+  is an e-mail change that link does not work here.
+- Raw bytes in headers were not tested (the test client takes text only).
+
+## Password hashing in requests
+
+`confirm-email` and `confirm-password-reset`, both after the token has been judged, both on the
+password workers.
