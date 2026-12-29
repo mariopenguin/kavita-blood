@@ -31,7 +31,10 @@ if [ "$branch" != "$target" ] && ! git merge-base --is-ancestor "$target" HEAD; 
         exit 3
     fi
 fi
-if ! blood check || ! blood test; then
+# What the target holds was tested when it was saved, so a change of documents alone is not tested again.
+if [ "$branch" != "$target" ] && [ -z "$(git diff --name-only "$target" HEAD -- . ':!docs')" ]; then
+    echo "only documents changed: not tested again"
+elif ! blood check || ! blood test; then
     # Everything is in $mine, so undoing the merge and then the commit loses nothing.
     git reset -q --hard "$mine"
     git reset -q --soft "$before"

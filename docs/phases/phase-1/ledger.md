@@ -153,3 +153,4 @@ Task 4: 4.8d approved at 60a00bd and 4.11e at b77b0e2 (05:55), Minors only.
 Ruling: a steady flood of sign-ins for unknown names can close sign-in, since each costs as much as a real one so that names cannot be guessed by time; people already signed in do not notice. Kept; the installation guide (phase 11) advises a rate limit on /api/account/login in the reverse proxy for a server open to the internet.
 Ruling: a used refresh token works again if its session is dropped from the 500 or the row is damaged; it still needs a valid stamp and an age under 30 days.
 Task 7: 7.4a in 1d33f99, 50,000 key binds 23.6 s -> 0.39 s; re-review by the same reviewer started 05:50.
+Task 7: approved at 1d33f99 (05:58): 90,000 key binds 23.1 s -> 0.09 s, 2,682 bodies compared, only known differences.

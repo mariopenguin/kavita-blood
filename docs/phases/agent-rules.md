@@ -22,7 +22,7 @@ Project: a GPL-3.0 port of the GPL-3.0 book server Kavita v0.9.2 to the Blood la
 - Handlers go in their own files; api/routes.blood only gets the rows and arms it needs.
 - Nothing from a password, token, key or body is logged. SQL values only as parameters.
 - Compare new answers with the original (status, body, content type) and keep the scenarios for tools/compare in a file of your own under tests/scenarios.
-- Never edit /home/user/price-tracker, or /home/user/kavita-blood directly. Temporary files go in a folder of your own under /tmp/claude-0/s/019113292276/scratchpad.
+- Never edit /home/user/price-tracker, or /home/user/kavita-blood directly (a change left there blocks every save). Temporary files go in a folder of your own under /tmp/claude-0/s/019113292276/scratchpad.
 - The machine has 4 cores shared with other agents: use one, and put timeouts on commands.
 - No pull requests, no touching `main`, no switching branches, no subagents, no weakening a test to get green. If something is unclear or impossible in Blood 0.0.25, save what is green and report NEEDS_CONTEXT or BLOCKED.
 

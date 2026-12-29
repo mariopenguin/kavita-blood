@@ -123,8 +123,8 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [x] 7.1 Leer
 - [x] 7.2 Guardar, con los límites del original
 - [x] 7.3 Comparador
-- [ ] 7.4a Que una petición enorme de preferencias no pare el servidor
-- [ ] 7.4 Revisión, correcciones y `main`
+- [x] 7.4a Que una petición enorme de preferencias no pare el servidor
+- [x] 7.4 Revisión y correcciones (irá a `main` con el resto de la fase)
 
 **8. Cierre**
 - [ ] 8.1 Ida y vuelta: crear en Kavita, usar aquí y volver a abrir en Kavita
