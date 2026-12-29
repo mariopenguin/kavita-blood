@@ -61,3 +61,44 @@
 - `BaseUrl` (setting 9) is brought up to date at every start (this replaces the concern of 5.1).
 - Red first: the trap at `forwarded`, the offset, a damaged name (500), the base URL. Green: keys 9/9,
   startup and open tests 36/36.
+
+### Real requests (5.5a)
+The built server got `é`, raw 0xFF, empty, quoted, malformed and 6000-byte values in both forwarding headers
+(address `http://inner:1` every time, server alive), and the same values in `Authorization`, `X-Api-Key`,
+`Cookie`, `X-Forwarded-For`, `Host`, `Content-Type` and the query (200, 400, 401, 404 or 414, never a
+stop). Comparator: 116/116 equal.
+
+### 5.5b
+Searched `server/` and `native/` (tests aside) for slices, indexes, `.byte(`, conversions and arithmetic.
+No other place was found that a bad value can stop, so no code changed.
+
+| Place | Value from | Why it is safe |
+|---|---|---|
+| `api/auth_keys.blood` `forwarded`, `is_host`, `is_scheme` | headers | fixed in 5.5a: bytes only; the two cuts are next to `"` |
+| `api/auth_keys.blood` `without_end_slashes` | settings in the database | cuts before a `/` or at the end |
+| `api/auth_keys.blood` `int32_of` | query | indexes below the length; stops above the 32-bit limit |
+| `api/auth_keys.blood` `renewed_expiry`, key lengths | database, body | dates within years 1-9999; lengths checked or clamped before `to_u64` |
+| `api/key_dates.blood` reader, ticks, `timestamp_of` | body, database | `peek` checks the end; at most 4 digits a number; clamped |
+| `api/key_body.blood`, `invite_body.blood`, `body.blood`, `json_scan.blood` | body | offsets come from the scanner and are checked against the length; depth 32; integers bounded while read |
+| `api/preferences_body.blood` slices, `int32`, `camel`, `path_in` | body, constants | scanner offsets; size stops growing; cuts after ASCII |
+| `api/caller.blood` `header_values`, `presented_token`, `is_auth_key`, `key_owner` | headers, clock | spans checked; cut after 7 ASCII bytes; length first |
+| `api/refresh.blood` `has_cookie`, `api/login.blood` `sender` | headers | cuts next to `=` or `,` |
+| `api/paths.blood`, `query.blood`, `routes.blood` | path, query | escapes checked for length; indexes below the length |
+| `api/register.blood`, `db/users_credentials.blood` | body | bytes only; `len - 1` only after `ends_with` |
+| `api/messages.blood` | catalog, locale in the database | every index checked; a missing argument stays as text |
+| `api/dotnet_json.blood` | database, body (floats) | exponent capped; counts checked before conversion; `answer.blood` hex digits index 0-15 |
+| `api/link_url.blood` | database | bytes; hex digits index 0-15 |
+| `auth/password.blood` | hash in the database | lengths checked before every offset |
+| `auth/secret.blood`, `link_token.blood`, `token.blood` | database, request | cuts next to `:`; part count checked; `checked_add`, `saturating_add` |
+| `db/time.blood`, `seed.blood` | clock, random | fixed widths |
+| `db/sign_ins.blood`, `invites.blood` | database | `saturating_add`; `min(...)` on row versions |
+| `db/resync.blood` `RowVersion + 1` | database | SQLite turns an overflow into a real; nothing stops |
+| `db/refresh_tokens.blood` | database | slice starts within the list; at most 100 entries |
+| `db/backup.blood` | file names and sizes | part counts checked; subtractions guarded |
+| `config.blood`, `main.blood` | settings file, environment | 3 bytes checked before the BOM; port range before `to_u16`; index after counting |
+| `native` archive and PDF, `csrc` | files; not yet called by the server | name and chunk lengths bounded; a NaN, infinite or negative scale and absurd page widths do not trap (new test) |
+
+Not crashes, but time that grows with the square of what one request sends, both in files others are changing
+(reported, not edited):
+- `server/src/api/login.blood:132` `sender` copies the rest of `X-Forwarded-For` at every comma.
+- `server/src/api/preferences_body.blood:441` `bind_dict` searches all entries for each key binding.
