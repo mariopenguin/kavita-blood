@@ -1,0 +1,354 @@
+{
+ "GET /api/account/email-confirmed": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/account/is-email-valid": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/account/kobo-sync-url": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/account/oidc-authenticated": {
+  "status": [
+   200
+  ],
+  "pages": 29
+ },
+ "GET /api/account/opds-url": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/account/refresh-account": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/activity/current": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/admin/exists": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/cbl/remap-rules/all": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/collection": {
+  "status": [
+   200
+  ],
+  "pages": 2
+ },
+ "GET /api/device": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/device/client/all-devices": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/device/client/devices": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/email/all": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/font/all": {
+  "status": [
+   200
+  ],
+  "pages": 2
+ },
+ "GET /api/image/user-cover": {
+  "status": [
+   404
+  ],
+  "pages": 28
+ },
+ "GET /api/library/libraries": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/license/info": {
+  "status": [
+   204
+  ],
+  "pages": 28
+ },
+ "GET /api/license/valid-license": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/locale": {
+  "status": [
+   200
+  ],
+  "pages": 29
+ },
+ "GET /api/metadata/age-ratings": {
+  "status": [
+   200
+  ],
+  "pages": 3
+ },
+ "GET /api/metadata/all-languages": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/plugin/version": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/scrobbling/scrobble-errors": {
+  "status": [
+   200
+  ],
+  "pages": 27
+ },
+ "GET /api/server/activity": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/server/changelog": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/server/is-task-running": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/server/jobs": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/server/media-errors": {
+  "status": [
+   200
+  ],
+  "pages": 27
+ },
+ "GET /api/server/server-info-slim": {
+  "status": [
+   200
+  ],
+  "pages": 4
+ },
+ "GET /api/settings": {
+  "status": [
+   200
+  ],
+  "pages": 6
+ },
+ "GET /api/settings/is-email-setup": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/kepubify-supported": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/kobo-enabled": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/log-levels": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/metadata-settings": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/oidc": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/opds-enabled": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/settings/task-frequencies": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/stats/device/client-type": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/stats/device/device-type": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/stream/dashboard": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/stream/sidenav": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/theme": {
+  "status": [
+   200
+  ],
+  "pages": 28
+ },
+ "GET /api/theme/browse": {
+  "status": [
+   400
+  ],
+  "pages": 1
+ },
+ "GET /api/users": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/users/get-preferences": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "GET /api/users/kobo-sync-points": {
+  "status": [
+   200
+  ],
+  "pages": 3
+ },
+ "POST /api/account/login": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/readinglist/lists": {
+  "status": [
+   200
+  ],
+  "pages": 2
+ },
+ "POST /api/series/on-deck": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/series/recently-added-v2": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/series/recently-updated-series": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/settings": {
+  "status": [
+   200
+  ],
+  "pages": 2
+ },
+ "POST /api/settings/is-valid-authority": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/settings/metadata-settings": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /api/users/update-preferences": {
+  "status": [
+   200
+  ],
+  "pages": 1
+ },
+ "POST /hubs/messages/negotiate": {
+  "status": [
+   200
+  ],
+  "pages": 29
+ },
+ "WS /hubs/messages": {
+  "status": [],
+  "pages": 2
+ }
+}
