@@ -44,6 +44,8 @@ pub enum Action {
     InviteUrl,
     ConfirmEmail,
     ConfirmEmailUpdate,
+    ForgotPassword,
+    ConfirmPasswordReset,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -100,6 +102,8 @@ pub fn route_table() -> Vec<Route> {
         route(.Get, "/api/account/invite-url", .Admin, .InviteUrl),
         route(.Post, "/api/account/confirm-email", .Anyone, .ConfirmEmail),
         route(.Post, "/api/account/confirm-email-update", .Anyone, .ConfirmEmailUpdate),
+        route(.Post, "/api/account/forgot-password", .Anyone, .ForgotPassword),
+        route(.Post, "/api/account/confirm-password-reset", .Anyone, .ConfirmPasswordReset),
     ]
 }
 
@@ -219,6 +223,8 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .InviteUrl => invite_url_answer(req, caller_id(caller)?)?,
             .ConfirmEmail => confirm_email_answer(req, token_key)?,
             .ConfirmEmailUpdate => confirm_email_update_answer(req)?,
+            .ForgotPassword => forgot_password_answer(req)?,
+            .ConfirmPasswordReset => confirm_password_reset_answer(req)?,
         }
     } catch {
         Failed { what } => {
