@@ -1,0 +1,73 @@
+/// What the list of people is made of: each one with their roles and libraries.
+namespace kavita.db
+
+@derive(sql.Row)
+pub struct MemberRow {
+    pub id: i64,
+    pub user_name: str,
+    pub email: Option<str>,
+    pub email_confirmed: bool,
+    pub age_restriction: i64,
+    pub age_restriction_include_unknowns: bool,
+    pub created: str,
+    pub created_utc: str,
+    pub last_active: str,
+    pub last_active_utc: str,
+    pub identity_provider: i64,
+}
+
+/// Everyone by name, or only those whose e-mail is confirmed.
+pub fn members(with_pending: bool) -> Vec<MemberRow> needs { sql.Db } fails { sql.Error } {
+    let all: i64 = if with_pending { 1 } else { 0 }
+    sql"""
+        SELECT Id AS id, COALESCE(UserName, '') AS user_name, Email AS email, EmailConfirmed AS email_confirmed,
+            AgeRestriction AS age_restriction, AgeRestrictionIncludeUnknowns AS age_restriction_include_unknowns,
+            Created AS created, CreatedUtc AS created_utc, LastActive AS last_active, LastActiveUtc AS last_active_utc,
+            IdentityProvider AS identity_provider
+        FROM AspNetUsers WHERE $all = 1 OR EmailConfirmed = 1 ORDER BY UserName, Id
+        """.query_as<MemberRow>()?
+}
+
+@derive(sql.Row)
+priv struct MemberRole { name: str }
+
+/// The roles in the order they were given, which is how the original lists them here.
+pub fn roles_as_given(user_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let roles: Vec<str> = []
+    for row in sql"SELECT r.Name AS name FROM AspNetUserRoles ur JOIN AspNetRoles r ON r.Id = ur.RoleId WHERE ur.UserId = $user_id AND r.Name IS NOT NULL ORDER BY ur.rowid".query_as<MemberRole>()? {
+        roles.push(row.name.clone())
+    }
+    roles
+}
+
+@derive(sql.Row)
+pub struct MemberLibraryRow {
+    pub id: i64,
+    pub name: Option<str>,
+    pub library_type: i64,
+    pub last_scanned: str,
+}
+
+pub fn libraries_of(user_id: i64) -> Vec<MemberLibraryRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT l.Id AS id, l.Name AS name, l.Type AS library_type, l.LastScanned AS last_scanned FROM AppUserLibrary a JOIN Library l ON l.Id = a.LibrariesId WHERE a.AppUsersId = $user_id ORDER BY l.Id".query_as<MemberLibraryRow>()?
+}
+
+@derive(sql.Row)
+priv struct FolderRow { path: Option<str> }
+
+pub fn folders_of(library_id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let found: Vec<str> = []
+    for row in sql"SELECT Path AS path FROM FolderPath WHERE LibraryId = $library_id ORDER BY Id".query_as<FolderRow>()? {
+        found.push(row.path.clone() ?? "")
+    }
+    found
+}
+
+/// The name of every account, pending ones too.
+pub fn user_names() -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let found: Vec<str> = []
+    for row in sql"SELECT COALESCE(UserName, '') AS name FROM AspNetUsers ORDER BY Id".query_as<MemberRole>()? {
+        found.push(row.name.clone())
+    }
+    found
+}

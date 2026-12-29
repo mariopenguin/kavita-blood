@@ -1,0 +1,54 @@
+/// Expected answers are those of the original v0.9.2.
+namespace kavita.api
+
+priv fn answered(res: http.TestRes) -> str fails { std.Malformed } {
+    "${res.status} ${res.body_text()?}"
+}
+
+/// A user with the rows and the token that signing in would give.
+priv fn person_with_token(name: str, roles: Vec<str>) -> (i64, str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno, kavita.auth.TokenError } {
+    let id = kavita.db.create_user(name, "$name@x", "hash", roles)?
+    let _ = sql"UPDATE AspNetUsers SET SecurityStamp = ${"STAMP-$name"}, Created = '2026-01-01 00:00:00.5', CreatedUtc = '2026-01-01 00:00:00' WHERE Id = $id".exec()?
+    (id, token_for(id, name, roles)?)
+}
+
+priv fn add_library(id: i64, name: str, kind: i64, folder: str) needs { sql.Db } fails { sql.Error } {
+    let when = "2026-01-01 00:00:00"
+    let _ = sql"INSERT INTO Library (Id, Name, Type, Created, CreatedUtc, LastModified, LastModifiedUtc, LastScanned, AllowMetadataMatching, AllowScrobbling, DefaultLanguage, EnableMetadata, FolderWatchMode, IncludeInDashboard, IncludeInRecommended, IncludeInSearch, InheritWebLinksFromFirstChapter, ManageCollections, ManageReadingLists, MetadataProvider, RemovePrefixForSortName) VALUES ($id, $name, $kind, $when, $when, $when, $when, $NEVER, 1, 0, '', 1, 0, 1, 1, 1, 0, 1, 1, 3, 0)".exec()?
+    let _ = sql"INSERT INTO FolderPath (LibraryId, Path) VALUES ($id, $folder)".exec()?
+}
+
+priv const NEVER: str = "0001-01-01 00:00:00"
+
+test "the list of people is for admins, by name, without the pending ones unless asked" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("users")?
+        let dir = t.path().clone()
+        defer std.r#test.TempDir.close_quiet(move t)
+        assert kavita.db.open_config(dir) is .Ok(_)
+        provide { sql.sqlite.Open(std.path.join(dir, "kavita.db"), .{}), KeyAccessLog, kavita.auth.Pbkdf2Check, kavita.Api(settings(), route_table()) } {
+            let admin_roles: Vec<str> = ["Admin", "Login"]
+            let plain_roles: Vec<str> = ["Login", "Pleb"]
+            let (boss, admin) = person_with_token("zed", admin_roles)?
+            let (amy, plain) = person_with_token("amy", plain_roles)?
+            let _ = sql"UPDATE AspNetUsers SET EmailConfirmed = 0 WHERE Id = $amy".exec()?
+            add_library(1, "Books", 2, "/books")?
+            let _ = sql"INSERT INTO AppUserLibrary (AppUsersId, LibrariesId) VALUES ($boss, 1)".exec()?
+
+            assert get("/api/users", "").status == 401
+            assert get("/api/users", plain).status == 403
+            assert get("/api/users/names", plain).status == 403
+
+            let zed = "{\"id\":$boss,\"username\":\"zed\",\"email\":\"zed@x\",\"isPending\":false,\"ageRestriction\":{\"ageRating\":-1,\"includeUnknowns\":false},\"created\":\"2026-01-01T00:00:00.5\",\"createdUtc\":\"2026-01-01T00:00:00\",\"lastActive\":\"0001-01-01T00:00:00\",\"lastActiveUtc\":\"0001-01-01T00:00:00\",\"libraries\":[{\"lastScanned\":\"0001-01-01T00:00:00\",\"folderWatchMode\":1,\"includeInDashboard\":true,\"includeInRecommended\":true,\"manageCollections\":true,\"manageReadingLists\":true,\"includeInSearch\":true,\"allowScrobbling\":true,\"folders\":[\"/books\"],\"collapseSeriesRelationships\":false,\"libraryFileTypes\":null,\"excludePatterns\":null,\"allowMetadataMatching\":true,\"enableMetadata\":true,\"removePrefixForSortName\":false,\"inheritWebLinksFromFirstChapter\":false,\"defaultLanguage\":null,\"metadataProvider\":0,\"hasCoverImage\":false,\"id\":1,\"name\":\"Books\",\"type\":2}],\"roles\":[\"Admin\",\"Login\"],\"identityProvider\":0}"
+            assert answered(get("/api/users", admin))? == "200 [$zed]"
+            let all = get("/api/users?IncludePending=TRUE", admin).body_text()?
+            assert all.starts_with("[{\"id\":$amy,\"username\":\"amy\",\"email\":\"amy@x\",\"isPending\":true,")
+            assert all.contains("\"roles\":[\"Login\",\"Pleb\"]")
+            assert all.ends_with("$zed]")
+            let bad = get("/api/users?includePending=yes", admin)
+            assert bad.status == 400 && bad.body_text()?.contains("\"includePending\":[\"The value 'yes' is not valid.\"]")
+
+            assert answered(get("/api/users/names", admin))? == "200 [\"zed\",\"amy\"]"
+        }
+    }
+}

@@ -1,0 +1,111 @@
+/// The routes of `UsersController` about people: the list, what one may see of another, and
+/// deleting an account.
+namespace kavita.api
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Member {
+    id: i64,
+    username: str,
+    email: Option<str>,
+    is_pending: bool,
+    age_restriction: AgeRestriction,
+    created: str,
+    created_utc: str,
+    last_active: str,
+    last_active_utc: str,
+    libraries: Vec<MemberLibrary>,
+    roles: Vec<str>,
+    identity_provider: i64,
+}
+
+/// A library inside a member. The original fills five of these and sends the defaults of its
+/// class for the rest.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct MemberLibrary {
+    last_scanned: str,
+    folder_watch_mode: i64,
+    include_in_dashboard: bool,
+    include_in_recommended: bool,
+    manage_collections: bool,
+    manage_reading_lists: bool,
+    include_in_search: bool,
+    allow_scrobbling: bool,
+    folders: Vec<str>,
+    collapse_series_relationships: bool,
+    library_file_types: Option<Vec<i64>>,
+    exclude_patterns: Option<Vec<str>>,
+    allow_metadata_matching: bool,
+    enable_metadata: bool,
+    remove_prefix_for_sort_name: bool,
+    inherit_web_links_from_first_chapter: bool,
+    default_language: Option<str>,
+    metadata_provider: i64,
+    has_cover_image: bool,
+    id: i64,
+    name: Option<str>,
+    @std.Json(rename: "type") library_type: i64,
+}
+
+/// `GET /api/users`.
+pub fn users_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let with_pending = match move flag_param(req, "includePending") {
+        .Value(flag) => flag,
+        .Refused(response) => return response,
+    }
+    let listed: Vec<Member> = []
+    for row in kavita.db.members(with_pending)? {
+        listed.push(Member {
+            id: row.id,
+            username: row.user_name.clone(),
+            email: row.email.clone(),
+            is_pending: !row.email_confirmed,
+            age_restriction: AgeRestriction { age_rating: row.age_restriction, include_unknowns: row.age_restriction_include_unknowns },
+            created: kavita.db.iso(row.created),
+            created_utc: kavita.db.iso(row.created_utc),
+            last_active: kavita.db.iso(row.last_active),
+            last_active_utc: kavita.db.iso(row.last_active_utc),
+            libraries: member_libraries(row.id)?,
+            roles: kavita.db.roles_as_given(row.id)?,
+            identity_provider: row.identity_provider,
+        })
+    }
+    ok_json(listed)
+}
+
+priv fn member_libraries(user_id: i64) -> Vec<MemberLibrary> needs { sql.Db } fails { sql.Error } {
+    let libraries: Vec<MemberLibrary> = []
+    for row in kavita.db.libraries_of(user_id)? {
+        libraries.push(MemberLibrary {
+            last_scanned: kavita.db.iso(row.last_scanned),
+            folder_watch_mode: 1,
+            include_in_dashboard: true,
+            include_in_recommended: true,
+            manage_collections: true,
+            manage_reading_lists: true,
+            include_in_search: true,
+            allow_scrobbling: true,
+            folders: kavita.db.folders_of(row.id)?,
+            collapse_series_relationships: false,
+            library_file_types: .None,
+            exclude_patterns: .None,
+            allow_metadata_matching: true,
+            enable_metadata: true,
+            remove_prefix_for_sort_name: false,
+            inherit_web_links_from_first_chapter: false,
+            default_language: .None,
+            metadata_provider: 0,
+            has_cover_image: false,
+            id: row.id,
+            name: row.name.clone(),
+            library_type: row.library_type,
+        })
+    }
+    libraries
+}
+
+/// `GET /api/users/names`.
+pub fn user_names_answer() -> http.Response needs { sql.Db } fails { sql.Error } {
+    ok_json(kavita.db.user_names()?)
+}

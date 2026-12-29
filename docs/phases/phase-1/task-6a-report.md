@@ -15,3 +15,9 @@ to fall between those two moments plus ten minutes. `blood test server/src/api/l
 - `name_problem(name) -> Option<str>`: `invalid-username` or `username-taken`, the original's message keys.
 - `set_password(user_id, hash, end_sessions)`: stores a hash; with `end_sessions`, new stamp and no sessions.
 - `renew_security_stamp(user_id)`: new stamp and no sessions, in one transaction (joins the caller's).
+
+## 6.1 The list and the names
+- `GET users` (admin; `includePending`) and `GET users/names`: `api/users.blood`, `db/users_list.blood`,
+  `api/query.blood` (query parameters as ASP.NET binds them).
+- The original's projection fills only id, name, type, last scan and folders of each library; the rest are
+  the defaults of its class. Roles come in the order they were given, not by role id.

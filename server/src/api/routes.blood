@@ -38,6 +38,8 @@ pub enum Action {
     RotateAllKeys,
     GetPreferences,
     UpdatePreferences,
+    Users,
+    UserNames,
 }
 
 /// Why a handler could not answer, apart from the database: fit for the log, and holding
@@ -88,6 +90,8 @@ pub fn route_table() -> Vec<Route> {
         route(.Post, "/api/account/rotate-all-keys", .SignedIn, .RotateAllKeys),
         route(.Get, "/api/users/get-preferences", .SignedIn, .GetPreferences),
         route(.Post, "/api/users/update-preferences", .NotReadOnly, .UpdatePreferences),
+        route(.Get, "/api/users", .Admin, .Users),
+        route(.Get, "/api/users/names", .Admin, .UserNames),
     ]
 }
 
@@ -201,6 +205,8 @@ priv fn run(action: Action, caller: Option<Caller>, _params: Vec<str>, req: http
             .RotateAllKeys => rotate_all_keys_answer(caller_id(caller)?)?,
             .GetPreferences => get_preferences_answer(caller_id(caller)?)?,
             .UpdatePreferences => update_preferences_answer(req, caller_id(caller)?)?,
+            .Users => users_answer(req)?,
+            .UserNames => user_names_answer()?,
         }
     } catch {
         Failed { what } => {

@@ -100,7 +100,7 @@ Mario no quiere agotarla. Mientras haya trabajo en marcha se mira cada 10 minuto
 - [ ] 5.5 Revisión, correcciones y `main`
 
 **6. Gestión de usuarios** (grupo A)
-- [ ] 6.1 Listar usuarios y nombres
+- [x] 6.1 Listar usuarios y nombres
 - [ ] 6.2 Perfil y consultas de acceso
 - [ ] 6.3 Borrar un usuario
 - [ ] 6.4 Editar roles y bibliotecas
