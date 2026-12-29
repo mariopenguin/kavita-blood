@@ -121,3 +121,23 @@ pub fn finish_email_change(user_id: i64, email: str) needs { sql.Db, std.sys.Ran
 pub fn store_link_token(user_id: i64, token: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE AspNetUsers SET ConfirmationToken = $token, RowVersion = min(RowVersion, 9223372036854775000) + 2 WHERE Id = $user_id".exec()?
 }
+
+pub fn finish_password_reset(user_id: i64, hash: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let _ = sql"UPDATE AspNetUsers SET RowVersion = min(RowVersion, 9223372036854775000) + 4 WHERE Id = $user_id".exec()?
+    set_password(user_id, hash, true)?
+}
+
+/// The part of the `OidcConfiguration` setting that says whether it manages its users.
+@derive(std.Json)
+priv struct OidcUsers {
+    @std.Json(rename: "Authority") authority: Option<str> = .None,
+    @std.Json(rename: "SyncUserSettings") sync_user_settings: bool = false,
+}
+
+pub fn oidc_manages_users() -> bool needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    let stored = sql"SELECT Value FROM ServerSetting WHERE Key = 40".scalar_opt<str>()?
+    let .Some(value) = stored else { return false }
+    if value.trim() == "null" { return false }
+    let oidc: OidcUsers = std.json.decode(value)?
+    oidc.sync_user_settings && !(oidc.authority ?? "").is_empty()
+}

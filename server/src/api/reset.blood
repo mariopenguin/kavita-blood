@@ -1,0 +1,81 @@
+/// A forgotten password. Both routes are open to strangers.
+namespace kavita.api
+
+priv const RESET_DTO: str = "Kavita.Models.DTOs.Account.ConfirmPasswordResetDto"
+
+/// Roles that may ask for a reset.
+priv const MAY_RESET: [str; 3] = ["Admin", "Change Password", "Read Only"]
+
+/// The number Identity keeps for an account that signs in through OpenID Connect.
+priv const OIDC_PROVIDER: i64 = 1
+
+/// `POST /api/account/forgot-password`. As in the original, the answer for an address with an
+/// account differs from the one for an unknown address. The link is stored and never shown: on a
+/// server without e-mail an admin sets the new password.
+pub fn forgot_password_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let email = query_value(req, "email") ?? ""
+    if is_blank(email) { return validation([("email", "The email field is required.")]) }
+    let .Some(user) = kavita.db.user_by_lower_email(email)? else { return text(200, translate("forgot-password-generic", "en")) }
+    let locale = kavita.db.locale_of(user.id)?
+    if user.identity_provider == OIDC_PROVIDER && oidc_managed()? { return refusal("oidc-managed", locale) }
+    let roles = kavita.db.roles_of(user.id)?
+    let allowed = loop (i: u64 = 0) {
+        if i >= 3 { break false }
+        if roles.contains(MAY_RESET[i]) { break true }
+        continue(i + 1)
+    }
+    if !allowed { return text(401, translate("permission-denied", locale)) }
+    if (user.email.clone() ?? "").is_empty() || !user.email_confirmed { return refusal("confirm-email", locale) }
+    let token = kavita.auth.new_link_token(.PasswordReset, user.id, user.security_stamp.clone() ?? "", "", unix_now()) catch {
+        std.os.Errno { .. } => fail failed("no random bytes"),
+    }
+    kavita.db.store_link_token(user.id, token)?
+    text(200, translate("email-not-enabled", "en"))
+}
+
+priv fn oidc_managed() -> bool needs { sql.Db } fails { sql.Error, Failed } {
+    let managed = kavita.db.oidc_manages_users() catch {
+        std.json.Bad { .. } => fail failed("damaged OpenID Connect setting"),
+        e => fail e,
+    }
+    managed
+}
+
+/// `POST /api/account/confirm-password-reset`. An unknown address and a wrong token answer the
+/// same.
+pub fn confirm_password_reset_answer(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Failed } {
+    let names: Vec<str> = ["email", "token", "password"]
+    let fields = match move read_fields(req, RESET_DTO, "dto", names.view_of()) {
+        .Fields(found) => found,
+        .Refused(response) => return response,
+    }
+    let labels: Vec<str> = ["Email", "Token", "Password"]
+    let errors = dto_errors(labels.view_of(), fields.view_of())
+    if !errors.is_empty() { return validation(errors) }
+    let email = fields[0].clone() ?? ""
+    let token = fields[1].clone() ?? ""
+    let password = fields[2].clone() ?? ""
+
+    let .Some(user) = kavita.db.user_by_lower_email(email)? else { return text(400, BAD_CREDENTIALS) }
+    let now = unix_now()
+    if !kavita.db.link_holds(token, .PasswordReset, user.id, "", now)? { return text(400, BAD_CREDENTIALS) }
+    let hash = hashed(password)?
+    if !reset_password(user.id, token, hash, now)? { return text(400, BAD_CREDENTIALS) }
+    text(200, translate("password-updated", kavita.db.locale_of(user.id)?))
+}
+
+priv fn reset_password(user_id: i64, token: str, hash: str, now: i64) -> bool needs { sql.Db, std.sys.Random } fails { sql.Error, Failed } {
+    sql.tx_write(|mut tx: sql.Tx| -> bool {
+        provide { sql.InTx(tx.id()) } {
+            if !kavita.db.link_holds(token, .PasswordReset, user_id, "", now)? {
+                false
+            } else {
+                kavita.db.finish_password_reset(user_id, hash) catch {
+                    std.os.Errno { .. } => fail failed("no random bytes"),
+                    e => fail e,
+                }
+                true
+            }
+        }
+    })?
+}

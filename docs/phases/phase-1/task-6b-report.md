@@ -54,3 +54,23 @@ also ends the user's sessions. Tests send `é`, a raw 0xFF byte, empty and very 
 `confirm-email` judges the user name before the token, so a stranger without a token learns that
 the address has an account and whether a user name is taken (`username-taken`); an unknown
 address answers `Invalid email confirmation`.
+
+## 6.10 Forgotten password
+
+`api/reset.blood`. `forgot-password` and `confirm-password-reset` are `Anyone`; the reset needs the
+stored token, neither signs anyone in. Tests send `é`, `%FF`, a raw 0xFF byte, empty and very long
+values.
+
+**Password hashing in a request:** `confirm-password-reset` (after the token has been judged).
+
+**To be decided**
+- `forgot-password` tells a known address from an unknown one, as the original does without a mail
+  server: unknown gets the generic text, known gets `Email is not enabled`, `not permitted` or
+  `must confirm your email`. Followed, not decided here.
+- The reset link is only ever logged by the original, and links are not logged here, so on this
+  server nobody can obtain it: a forgotten password means an admin sets a new one.
+- A stranger can overwrite a user's pending e-mail change link by asking for a reset (one column;
+  the original does the same).
+- A configured mail server is ignored here too.
+- The original limits this route to one request in ten minutes in its code, but the running server
+  did not enforce it; no limit here.
