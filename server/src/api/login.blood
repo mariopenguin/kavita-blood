@@ -129,13 +129,19 @@ priv fn refused_login(req: http.Request, outcome: str, message: str) -> http.Res
 /// and a client with no proxy in front can write there what it likes. Only an address is logged.
 priv fn sender(req: http.Request) -> str {
     let passed = header_values(req, "x-forwarded-for")
-    let last = loop (rest: str = passed.clone()) {
-        let .Ok(comma) = try rest.find(",") else { break rest }
-        continue(rest[comma + 1..rest.len()].clone())
-    }
-    let address = last.trim()
+    let address = last_entry(passed)
     if (try std.sys.SocketAddr.parse_ip(address, 0)).is_err() { return "from an unknown address" }
     "forwarded for $address"
+}
+
+/// What follows the last comma, without the spaces around it.
+priv fn last_entry(list: str) -> str {
+    let from: u64 = 0
+    for i in 0..list.len() {
+        if list.byte(i) == ',' { from = i + 1 }
+    }
+    // A comma is one byte, so the cut is between characters.
+    list[from..list.len()].trim().clone()
 }
 
 /// A server message in the language the user reads.

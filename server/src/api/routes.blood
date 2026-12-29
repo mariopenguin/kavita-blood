@@ -127,7 +127,7 @@ pub fn add_routes(table: [Route], mut b: http.RouterBuilder) fails { http.RouteC
         let pattern = canonical_pattern(table[i].segments.view_of())
         match table[i].action {
             // These hash a password, which is slow: a thread of their own answers them.
-            .Register | .Login | .ConfirmEmail => b.add_with_plan(table[i].method, pattern, i.to_u32(), http.BodyPlan.Worker {})?,
+            .Register | .Login | .ConfirmEmail | .ConfirmPasswordReset => b.add_with_plan(table[i].method, pattern, i.to_u32(), http.BodyPlan.Worker {})?,
             _ => b.add(table[i].method, pattern, i.to_u32())?,
         }
     }
